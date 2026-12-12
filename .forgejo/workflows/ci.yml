@@ -49,10 +49,13 @@ jobs:
         run: cargo fmt --check
 
       - name: "Clippy Check (Zero Warnings)"
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: "Run Unit & Integration Tests"
         run: cargo test --all-targets
+
+      - name: "Run Mocambo Storage Tests (feature storage-mocambo, #57)"
+        run: cargo test -p mandu-core --features storage-mocambo
 
       - name: "CCCP Quality Audit"
         run: |

@@ -70,6 +70,28 @@ pub struct ReferencesConfig {
     pub dir: Option<String>,
 }
 
+/// Configuração do storage Mocambo via WebDAV (#57), seção `[mocambo]`.
+///
+/// O token de serviço **não** mora aqui: `token_env` guarda só o nome da
+/// variável de ambiente que o contém (padrão `MANDU_MOCAMBO_TOKEN`), porque
+/// arquivo de configuração é sincronizado e colado em ticket.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MocamboConfig {
+    /// Base da instância, ex. `https://mocambo.lohn.in` (sem `/dav`).
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Prefixo dentro do espaço da identidade, ex. `Drive/Notas`.
+    /// Ausente/vazio = raiz do espaço.
+    #[serde(default)]
+    pub root: Option<String>,
+    /// Nome da variável de ambiente com o token de serviço.
+    #[serde(default)]
+    pub token_env: Option<String>,
+    /// Timeout global por requisição, em segundos (padrão 30).
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+}
+
 /// Configuração central do Mandu.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ManduConfig {
@@ -79,6 +101,8 @@ pub struct ManduConfig {
     pub update: UpdateConfig,
     #[serde(default)]
     pub references: ReferencesConfig,
+    #[serde(default)]
+    pub mocambo: MocamboConfig,
 }
 
 impl ManduConfig {

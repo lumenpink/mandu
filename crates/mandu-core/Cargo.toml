@@ -11,6 +11,9 @@ description = "Núcleo de domínio, cofre, indexador SQLite (FTS5) e resolvedor 
 [features]
 default = ["storage-local"]
 storage-local = ["dep:rusqlite", "dep:notify", "dep:walkdir", "dep:rayon"]
+# Storage Mocambo via WebDAV (#57): fora do default para não enfiar pilha TLS
+# nos binários da Banca antes da fiação na interface.
+storage-mocambo = ["dep:ureq"]
 
 [dependencies]
 rusqlite = { version = "0.33", features = ["bundled"], optional = true }
@@ -30,6 +33,8 @@ chrono = { version = "0.4", features = ["serde"] }
 semver = "1.0"
 joaju-refs = { version = "=0.1.0-dev.12", registry = "gambi" }
 joaju = { version = "=0.2.0-dev.254", registry = "gambi", default-features = false }
+
+ureq = { version = "3.4", features = ["platform-verifier"], optional = true }
 
 [dev-dependencies]
 tempfile = "3.17"

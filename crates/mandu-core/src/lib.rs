@@ -7,6 +7,8 @@ pub mod config;
 pub mod db;
 pub mod joaju_ffi;
 pub mod linter;
+#[cfg(feature = "storage-mocambo")]
+pub mod mocambo;
 #[cfg(feature = "storage-local")]
 pub mod peek;
 pub mod preview;
