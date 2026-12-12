@@ -3,6 +3,7 @@
 pub mod app;
 pub mod blocks;
 pub mod editor;
+pub mod planilha;
 pub mod ui;
 
 use std::path::PathBuf;

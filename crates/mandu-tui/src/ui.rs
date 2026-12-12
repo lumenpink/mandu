@@ -45,42 +45,47 @@ pub fn render_app(app: &TuiApp, frame: &mut Frame) {
     let main_area = chunks[0];
     let status_area = chunks[1];
 
-    match app.mode {
-        ViewMode::Source => {
-            frame.render_widget(&app.editor.textarea, main_area);
-        }
-        ViewMode::Split => {
-            let split_chunks = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-                .split(main_area);
+    if let Some(planilha) = &app.planilha {
+        // Grade de planilhas (#61) ocupa a área principal inteira.
+        planilha.render(frame, main_area);
+    } else {
+        match app.mode {
+            ViewMode::Source => {
+                frame.render_widget(&app.editor.textarea, main_area);
+            }
+            ViewMode::Split => {
+                let split_chunks = Layout::default()
+                    .direction(Direction::Horizontal)
+                    .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                    .split(main_area);
 
-            frame.render_widget(&app.editor.textarea, split_chunks[0]);
+                frame.render_widget(&app.editor.textarea, split_chunks[0]);
 
-            let text = app.editor.get_text();
-            let refs = app.get_references_map();
-            let (preview_widget, total_lines) = render_preview_pane(
-                &text,
-                "Visualização Joaju",
-                split_chunks[1].width,
-                refs.as_ref(),
-            );
-            let scroll = app.calculate_preview_scroll(split_chunks[1].height, total_lines);
-            frame.render_widget(preview_widget.scroll((scroll, 0)), split_chunks[1]);
-        }
-        ViewMode::Preview => {
-            let text = app.editor.get_text();
-            let refs = app.get_references_map();
-            let (preview_widget, total_lines) = render_preview_pane(
-                &text,
-                "Visualização Joaju (Modo Leitura)",
-                main_area.width,
-                refs.as_ref(),
-            );
-            let visible_height = main_area.height.saturating_sub(2) as usize;
-            let max_scroll = total_lines.saturating_sub(visible_height) as u16;
-            let scroll = app.preview_scroll.min(max_scroll);
-            frame.render_widget(preview_widget.scroll((scroll, 0)), main_area);
+                let text = app.editor.get_text();
+                let refs = app.get_references_map();
+                let (preview_widget, total_lines) = render_preview_pane(
+                    &text,
+                    "Visualização Joaju",
+                    split_chunks[1].width,
+                    refs.as_ref(),
+                );
+                let scroll = app.calculate_preview_scroll(split_chunks[1].height, total_lines);
+                frame.render_widget(preview_widget.scroll((scroll, 0)), split_chunks[1]);
+            }
+            ViewMode::Preview => {
+                let text = app.editor.get_text();
+                let refs = app.get_references_map();
+                let (preview_widget, total_lines) = render_preview_pane(
+                    &text,
+                    "Visualização Joaju (Modo Leitura)",
+                    main_area.width,
+                    refs.as_ref(),
+                );
+                let visible_height = main_area.height.saturating_sub(2) as usize;
+                let max_scroll = total_lines.saturating_sub(visible_height) as u16;
+                let scroll = app.preview_scroll.min(max_scroll);
+                frame.render_widget(preview_widget.scroll((scroll, 0)), main_area);
+            }
         }
     }
 

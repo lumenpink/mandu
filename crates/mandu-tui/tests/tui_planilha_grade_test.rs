@@ -65,14 +65,14 @@ fn grade_exibe_pt_agrupado_e_formula_recalcula_ao_editar() {
     // Edita A1 para 100 e confirma com Enter: C1 recalcula.
     digitar(&mut editor, "100");
     editor.handle_key(tecla(KeyCode::Enter));
-    assert_eq!(editor.valor_exibido(1, 3), "1.330,00");
+    assert_eq!(editor.valor_exibido(1, 3), "1.330");
     assert!(editor.is_dirty());
 
     // Desfazer volta o valor e o total; refazer reaplica.
     editor.handle_key(ctrl('z'));
     assert_eq!(editor.valor_exibido(1, 3), "1.655,35");
     editor.handle_key(ctrl('y'));
-    assert_eq!(editor.valor_exibido(1, 3), "1.330,00");
+    assert_eq!(editor.valor_exibido(1, 3), "1.330");
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn salvar_e_reabrir_preserva_formula_e_valores() {
             bytes,
         })
         .unwrap();
-    assert_eq!(reaberto.valor_exibido(1, 3), "1.330,00");
+    assert_eq!(reaberto.valor_exibido(1, 3), "1.330");
     assert_eq!(reaberto.conteudo_cursor(), "100");
     reaberto.handle_key(tecla(KeyCode::Right));
     reaberto.handle_key(tecla(KeyCode::Right));
@@ -119,17 +119,17 @@ fn salvar_e_reabrir_preserva_formula_e_valores() {
 fn csv_com_schema_recusa_fora_do_vocabulario_e_cicla_valores() {
     let csv = "nome;sexo;afetado\nAna;F;sim\n";
     let schema = r#"
-[[colunas]]
+[[coluna]]
 nome = "nome"
 tipo = "texto"
 obrigatoria = true
 
-[[colunas]]
+[[coluna]]
 nome = "sexo"
 tipo = "vocabulario"
 valores = ["F", "M"]
 
-[[colunas]]
+[[coluna]]
 nome = "afetado"
 tipo = "vocabulario"
 valores = ["sim", "não"]
@@ -184,8 +184,10 @@ fn app_abre_xlsx_na_grade_salva_e_conflito_preserva_destino() {
     app.handle_key(ctrl('s'));
     assert!(!app.is_dirty);
 
+    // A crate devolve o formato geral sem agrupar; quem agrupa é a grade.
     let relido = joaju_planilhas::Planilha::abrir_xlsx(&path).unwrap();
-    assert_eq!(relido.valor_formatado(0, 1, 3).unwrap(), "1.330,00");
+    assert_eq!(relido.valor_formatado(0, 1, 3).unwrap(), "1330");
+    assert_eq!(app.planilha.as_ref().unwrap().valor_exibido(1, 3), "1.330");
 
     // Destino alterado por fora: salvar gera cópia de conflito, não
     // sobrescreve.
