@@ -5,7 +5,7 @@
 - **Regra aplicável:** spec #59 — estado vivo por crate direta;
   renderização estática pode ir por FFI **ou** por crate quando a
   crate já está no grafo ou é leve ("pode" não é "deve").
-- **Status:** implementada nesta branch; PDF no Android segue dívida
+- **Status:** implementada (ph3–ph9); PDF no Android segue dívida
   conhecida (ver "Fora de escopo").
 
 ## Causa do desligamento (spec 50, verificada no código)
