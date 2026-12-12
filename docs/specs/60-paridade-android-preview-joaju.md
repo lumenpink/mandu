@@ -106,13 +106,42 @@ no APK.
    `scripts/package-apk.sh` deste repo aponta para
    `crates/mandu-mobile`, que não existe mais aqui (órfão da spec
    39); registrado, não corrigido de carona.
-3. **Verificação Android neste ambiente:** sem NDK, sem SDK, sem
-   target `aarch64-linux-android` instalado e sem `dx` — não há como
-   compilar o APK aqui. A mitigação é estrutural (alternativa C): o
+3. **Verificação Android neste ambiente:** sem NDK, sem SDK e sem
+   `dx` — não há como compilar o APK aqui. O target
+   `aarch64-linux-android` foi instalado e o
+   `cargo check -p mandu-core --no-default-features --target
+   aarch64-linux-android` foi tentado: ele para antes do
+   `mandu-core`, no build script do `blake3`, com
+   `failed to find tool "aarch64-linux-android-clang"` (o clang +
+   sysroot da Bionic vêm do NDK; clang de host com
+   `--target=aarch64-linux-android` também falha, por falta dos
+   headers da Bionic). A mitigação é estrutural (alternativa C): o
    código do preview é o mesmo em todas as plataformas e é testado
-   no host; resta no `joaju_ffi.rs` um teste `#[cfg(target_os =
-   "android")]` atualizado (renders OK, PDF `Err`) para rodar onde
-   houver target Android.
+   no host; resta um teste `#[cfg(target_os = "android")]`
+   atualizado (renders OK, PDF `Err`) para rodar onde houver NDK.
+
+## Laudo de execução (2026-12-12)
+
+- Testes vermelhos primeiro (ph4): contrato de delegação para a
+  crate falhando; depois da implementação (ph5), verdes.
+- `cargo fmt --check`, `cargo clippy --all-targets --all-features --
+  -D warnings`, `cargo test --all-targets` e
+  `cargo test -p mandu-core --features storage-mocambo`: verdes no
+  host (mesma esteira do CI).
+- Tamanho: nenhuma dependência nova (`Cargo.toml`/`Cargo.lock`
+  intactos). O binário release `mandu` ficou **byte a byte idêntico**
+  (6.649.856 bytes) porque o CLI não alcança os renders (dead-strip
+  nos dois lados) — não serve de proxy do APK. O teto do acréscimo
+  onde o preview é usado são os rlibs release das seis subcrates já
+  no grafo: chem 191.552 + pedigree 2.546.458 + lírica 1.160.602 +
+  wireframe 214.654 + sequence 197.580 + graph 354.334 =
+  **4.665.180 bytes antes de LTO/strip/dead-strip**; o delta final
+  no `.so` do APK tende a ser menor, e pode ser ~zero se o
+  `mandu-mobile` já referenciar essas engines pela dependência
+  direta que ele tem na crate `joaju`. Medição final do APK é no
+  repo `mandu-mobile`, ao atualizar o pin do `mandu-core`.
+- PDF no Android: stub mantido, erro explícito, dívida registrada
+  acima — não é regressão nem esquecimento.
 
 ## Critérios de aceite
 
