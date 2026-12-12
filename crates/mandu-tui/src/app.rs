@@ -1,6 +1,7 @@
 //! Estado e controlador da aplicação TUI.
 
 use crate::editor::{Editor, MARKDOWN_EDITOR_DESCRIPTOR};
+use crate::planilha::{PlanilhaEditor, PLANILHA_EDITOR_DESCRIPTOR};
 use crate::ui::ViewMode;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mandu_core::config::ManduConfig;
@@ -8,7 +9,8 @@ use mandu_core::db::ManduDb;
 use mandu_core::linter::Linter;
 use mandu_core::refs::FuzzySearcher;
 use mandu_core::shell::{
-    DocumentEditor, DocumentSession, EditorShell, LocalStorage, SaveOutcome, ShellError,
+    DocumentEditor, DocumentMeta, DocumentSession, EditorShell, LocalStorage, SaveOutcome,
+    ShellError, Storage,
 };
 use mandu_core::vault::Vault;
 use std::path::PathBuf;
@@ -71,6 +73,9 @@ pub struct TuiApp<'a> {
     /// Última cópia de conflito gerada, exibida na barra de status até um
     /// salvamento normal.
     pub last_conflict: Option<PathBuf>,
+    /// Grade de planilhas (#61): presente quando o documento aberto é
+    /// XLSX/CSV; a tela e as teclas vão para ela.
+    pub planilha: Option<PlanilhaEditor>,
 }
 
 impl Default for TuiApp<'_> {
@@ -124,11 +129,28 @@ impl TuiApp<'_> {
 
         let mut shell = EditorShell::new(LocalStorage);
         shell.register_editor(MARKDOWN_EDITOR_DESCRIPTOR);
+        shell.register_editor(PLANILHA_EDITOR_DESCRIPTOR);
         let mut session = None;
         let mut status_message = None;
+        let mut planilha = None;
 
         if let Some(ref path) = file_path {
             match shell.open(path) {
+                Ok((document, opened_session))
+                    if PLANILHA_EDITOR_DESCRIPTOR.accepts(&document.meta) =>
+                {
+                    let mut grade = PlanilhaEditor::new();
+                    if grade.load(document).is_ok() {
+                        carregar_schema_sidecar(&shell, path, &mut grade);
+                        planilha = Some(grade);
+                        session = Some(opened_session);
+                    } else {
+                        status_message = Some(format!(
+                            "Não foi possível abrir a planilha: {}",
+                            path.display()
+                        ));
+                    }
+                }
                 Ok((document, opened_session)) => {
                     let mut loaded = Editor::new();
                     if loaded.load(document).is_ok() {
@@ -199,6 +221,7 @@ impl TuiApp<'_> {
             shell,
             session,
             last_conflict: None,
+            planilha,
         }
     }
 
@@ -211,6 +234,24 @@ impl TuiApp<'_> {
         }
 
         match self.shell.open(&path) {
+            Ok((document, session)) if PLANILHA_EDITOR_DESCRIPTOR.accepts(&document.meta) => {
+                let mut grade = PlanilhaEditor::new();
+                if grade.load(document).is_err() {
+                    self.status_message = Some(format!(
+                        "Não foi possível abrir a planilha: {}",
+                        path.display()
+                    ));
+                    return false;
+                }
+                carregar_schema_sidecar(&self.shell, &path, &mut grade);
+                self.planilha = Some(grade);
+                self.session = Some(session);
+                self.current_file = Some(path);
+                self.is_dirty = false;
+                self.last_edit_time = None;
+                self.autosave_feedback_until = None;
+                true
+            }
             Ok((document, session)) => {
                 let mut editor = Editor::new();
                 if editor.load(document).is_err() {
@@ -223,6 +264,7 @@ impl TuiApp<'_> {
                 let note = Vault::parse_note_content(&path, &editor.get_text());
                 self.word_count = note.word_count;
                 self.editor = editor;
+                self.planilha = None;
                 self.session = Some(session);
                 self.current_file = Some(path.clone());
                 self.is_dirty = false;
@@ -273,6 +315,9 @@ impl TuiApp<'_> {
     }
 
     fn save_current_note_to(&mut self, explicit_target: Option<PathBuf>) -> Option<SaveOutcome> {
+        if self.planilha.is_some() && explicit_target.is_none() {
+            return self.save_planilha();
+        }
         // Bytes do editor pelo contrato da casca; os hooks de salvamento do
         // Markdown (frontmatter, newline POSIX) são política de nota do
         // Mandu e ficam entre o editor e a casca, como antes.
@@ -349,6 +394,57 @@ impl TuiApp<'_> {
             }
             Err(_) => {
                 self.status_message = Some("Erro ao gravar arquivo em disco".to_string());
+                self.autosave_feedback_until = None;
+                self.session = Some(session);
+                None
+            }
+        }
+    }
+
+    /// Salva a grade pela casca, com a mesma regra de conflito (#56) das
+    /// notas. Hooks de Markdown não se aplicam a planilha.
+    fn save_planilha(&mut self) -> Option<SaveOutcome> {
+        let target = self.current_file.clone()?;
+        let bytes = self.planilha.as_ref()?.content_bytes();
+        let mut session = match self.session.take() {
+            Some(session) if session.path() == target => session,
+            _ => DocumentSession::new(target.clone(), None),
+        };
+        match self.shell.save(&mut session, &bytes) {
+            Ok(outcome @ SaveOutcome::Saved { .. }) => {
+                if let Some(grade) = &mut self.planilha {
+                    grade.marcar_salvo();
+                }
+                self.is_dirty = false;
+                self.status_message = Some("Planilha salva com sucesso".to_string());
+                self.autosave_feedback_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(2500));
+                self.last_conflict = None;
+                self.session = Some(session);
+                Some(outcome)
+            }
+            Ok(SaveOutcome::Conflict { conflict_path, .. }) => {
+                if let Some(grade) = &mut self.planilha {
+                    grade.marcar_salvo();
+                }
+                self.is_dirty = false;
+                self.autosave_feedback_until = None;
+                let conflict_name = conflict_path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| conflict_path.display().to_string());
+                self.status_message = Some(format!(
+                    "Conflito: destino alterado por fora; edição gravada em {conflict_name}"
+                ));
+                self.last_conflict = Some(conflict_path.clone());
+                self.session = Some(session);
+                Some(SaveOutcome::Conflict {
+                    path: target,
+                    conflict_path,
+                })
+            }
+            Err(_) => {
+                self.status_message = Some("Erro ao gravar planilha em disco".to_string());
                 self.autosave_feedback_until = None;
                 self.session = Some(session);
                 None
@@ -709,7 +805,11 @@ impl TuiApp<'_> {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Char('s') | KeyCode::Char('S') => {
-                    self.prompt_save_as();
+                    if self.planilha.is_some() {
+                        self.save_current_note();
+                    } else {
+                        self.prompt_save_as();
+                    }
                     return true;
                 }
                 KeyCode::Char('q') => {
@@ -719,7 +819,7 @@ impl TuiApp<'_> {
                     self.should_quit = true;
                     return true;
                 }
-                KeyCode::Char('t') => {
+                KeyCode::Char('t') if self.planilha.is_none() => {
                     self.mode = self.mode.next();
                     return true;
                 }
@@ -731,23 +831,23 @@ impl TuiApp<'_> {
                     }
                     return true;
                 }
-                KeyCode::Char('r') | KeyCode::Char('R') => {
+                KeyCode::Char('r') | KeyCode::Char('R') if self.planilha.is_none() => {
                     self.toggle_citation_modal();
                     return true;
                 }
-                KeyCode::Char('d') => {
+                KeyCode::Char('d') if self.planilha.is_none() => {
                     self.export_pdf();
                     return true;
                 }
-                KeyCode::Char('e') => {
+                KeyCode::Char('e') if self.planilha.is_none() => {
                     self.escape_hatch_editor();
                     return true;
                 }
-                KeyCode::Char('p') => {
+                KeyCode::Char('p') if self.planilha.is_none() => {
                     self.peek_current_cursor();
                     return true;
                 }
-                KeyCode::Char('g') => {
+                KeyCode::Char('g') if self.planilha.is_none() => {
                     self.go_to_link_under_cursor();
                     return true;
                 }
@@ -913,6 +1013,31 @@ impl TuiApp<'_> {
             }
         }
 
+        // Grade de planilhas (#61): teclas vão para ela; dirty/autosave
+        // acompanham a edição da grade.
+        if self.planilha.is_some() {
+            let consumiu = self
+                .planilha
+                .as_mut()
+                .is_some_and(|grade| grade.handle_key(key));
+            if consumiu {
+                let grade_dirty = self.planilha.as_ref().is_some_and(|g| g.is_dirty());
+                if grade_dirty && !self.is_dirty {
+                    self.is_dirty = true;
+                    self.last_edit_time = Some(std::time::Instant::now());
+                    self.autosave_feedback_until = None;
+                }
+                if let Some(erro) = self
+                    .planilha
+                    .as_ref()
+                    .and_then(|g| g.erro_edicao().map(str::to_string))
+                {
+                    self.status_message = Some(format!("Schema: {erro}"));
+                }
+            }
+            return consumiu;
+        }
+
         // No modo Leitura (Preview), tratar navegação de rolagem sem repassar digitação para a textarea
         if self.mode == crate::ui::ViewMode::Preview {
             match key.code {
@@ -971,6 +1096,19 @@ impl TuiApp<'_> {
     /// Gera o texto canônico da barra de status inferior de 1 linha
     #[must_use]
     pub fn status_text(&self) -> String {
+        if let Some(grade) = &self.planilha {
+            let dirty_indicator = if self.is_dirty { " [●]" } else { "" };
+            let file_name = self
+                .current_file
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .unwrap_or("planilha");
+            return format!(
+                "{file_name}{dirty_indicator}  [ {} ]  [ ^S Salvar ]  [ ^O Abrir ]  [ ^H Ajuda ]",
+                grade.endereco_cursor()
+            );
+        }
         let dirty_indicator = if self.is_dirty {
             " [●]"
         } else if self
@@ -1013,5 +1151,26 @@ impl TuiApp<'_> {
             self.backlink_count,
             self.mode.label()
         )
+    }
+}
+
+/// Lê o `nome.schema.toml` ao lado do CSV pelo storage da casca e entrega
+/// ao editor de grade. Sem sidecar ou com schema inválido, o CSV abre como
+/// texto livre e o erro vai para o status de quem chamou decidir — aqui,
+/// silencioso por ser opcional (SPEC-002 seção 5).
+fn carregar_schema_sidecar(
+    shell: &EditorShell<LocalStorage>,
+    path: &std::path::Path,
+    grade: &mut PlanilhaEditor,
+) {
+    let meta = DocumentMeta::from_path(path);
+    if meta.extension().as_deref() != Some("csv") {
+        return;
+    }
+    let schema_path = joaju_planilhas::TabelaCsv::caminho_schema(path);
+    if let Ok(bytes) = shell.storage().read(&schema_path) {
+        if let Ok(texto) = String::from_utf8(bytes) {
+            let _ = grade.definir_schema(&texto);
+        }
     }
 }

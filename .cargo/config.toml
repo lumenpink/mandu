@@ -1,6 +1,10 @@
 [registries.gambi]
 index = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"
 
+# Mesmo índice local, nome usado pelas crates do Joaju/IronCalc (#61).
+[registries.lumen]
+index = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"
+
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "link-arg=-Wl,--allow-multiple-definition"]
 
