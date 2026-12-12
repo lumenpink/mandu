@@ -125,14 +125,81 @@ fn test_mutation_android_target_bypass_detected() {
 }
 
 #[test]
+fn test_static_renders_delegate_to_joaju_crate() {
+    // Spec #60: as seis renderizacoes estaticas vao por crate direta em
+    // todas as plataformas (regra do #59: crate ja esta no grafo); e o
+    // mesmo codigo no Android, sem stub. O FFI fica so com o PDF/Typst.
+    let ffi_rs = std::fs::read_to_string("crates/mandu-core/src/joaju_ffi.rs")
+        .or_else(|_| std::fs::read_to_string("src/joaju_ffi.rs"))
+        .expect("joaju_ffi.rs must exist");
+    for delegation in [
+        "joaju::render_chem(",
+        "joaju::render_pedigree(",
+        "joaju::render_lirica(",
+        "joaju::render_wireframe(",
+        "joaju::render_sequence(",
+        "joaju::render_graph(",
+    ] {
+        assert!(
+            ffi_rs.contains(delegation),
+            "joaju_ffi.rs must delegate static renders to the joaju crate: {delegation}"
+        );
+    }
+    for ffi_symbol in [
+        "fn joaju_render_chem",
+        "fn joaju_render_pedigree",
+        "fn joaju_render_lirica",
+        "fn joaju_render_wireframe",
+        "fn joaju_render_sequence",
+        "fn joaju_render_graph",
+    ] {
+        assert!(
+            !ffi_rs.contains(ffi_symbol),
+            "static renders must not go through the C-ABI anymore: {ffi_symbol}"
+        );
+    }
+    for stub in [
+        "Chemical rendering via joaju C-ABI is unsupported on Android",
+        "Pedigree rendering via joaju C-ABI is unsupported on Android",
+        "Lirica rendering via joaju C-ABI is unsupported on Android",
+        "Wireframe rendering via joaju C-ABI is unsupported on Android",
+        "Sequence diagram rendering via joaju C-ABI is unsupported on Android",
+        "Graph rendering via joaju C-ABI is unsupported on Android",
+    ] {
+        assert!(
+            !ffi_rs.contains(stub),
+            "Android stubs for static renders must be gone (spec #60): {stub}"
+        );
+    }
+}
+
+#[test]
+fn test_mutation_crate_delegation_removal_detected() {
+    let sample = "pub fn render_chem() { Err(\"unsupported on Android\") }";
+    assert!(
+        !sample.contains("joaju::render_chem("),
+        "Missing crate delegation must be detected by test"
+    );
+}
+
+#[test]
 #[cfg(target_os = "android")]
-fn test_android_joaju_ffi_stubs_return_unsupported() {
+fn test_android_preview_renders_work_pdf_stub_remains() {
+    // Preview completo no Android via crate direta (spec #60); PDF/Typst
+    // segue stub por decisao da spec 50 (motor pesado fora do APK).
+    assert!(mandu_core::joaju_ffi::render_chem("CCO", None).is_ok());
+    assert!(mandu_core::joaju_ffi::render_pedigree(
+        "id,pai,mae,sex\n1,0,0,1\n2,0,0,2\n3,1,2,1\n",
+        None
+    )
+    .is_ok());
+    assert!(
+        mandu_core::joaju_ffi::render_lirica("%% titulo = Teste\nMinha terra tem palmeiras")
+            .is_ok()
+    );
+    assert!(mandu_core::joaju_ffi::render_wireframe("[Botão]").is_ok());
+    assert!(mandu_core::joaju_ffi::render_sequence("Alice -> Bob: Oi").is_ok());
+    assert!(mandu_core::joaju_ffi::render_graph("graph TD\n  A --> B").is_ok());
     assert!(mandu_core::joaju_ffi::compile_markdown_to_pdf("test", None).is_err());
     assert!(mandu_core::joaju_ffi::compile_typst_to_pdf("= Test").is_err());
-    assert!(mandu_core::joaju_ffi::render_chem("CCO", None).is_err());
-    assert!(mandu_core::joaju_ffi::render_pedigree("1,0,0,1", None).is_err());
-    assert!(mandu_core::joaju_ffi::render_lirica("teste").is_err());
-    assert!(mandu_core::joaju_ffi::render_wireframe("[btn]").is_err());
-    assert!(mandu_core::joaju_ffi::render_sequence("A -> B").is_err());
-    assert!(mandu_core::joaju_ffi::render_graph("A --> B").is_err());
 }
