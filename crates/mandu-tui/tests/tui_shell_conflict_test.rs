@@ -310,3 +310,44 @@ fn test_open_note_without_registered_editor_preserves_current_note() {
         "aviso explica a recusa: {status}"
     );
 }
+
+#[test]
+fn test_regression_open_missing_note_then_save_creates_it() {
+    let dir = tempdir().expect("tempdir");
+    let note_path = dir.path().join("ainda-nao-existe.md");
+
+    let mut app = TuiApp::new_with_vault(Some(dir.path().to_path_buf()), Some(note_path.clone()));
+    assert_eq!(app.current_file, Some(note_path.clone()));
+    app.editor = Editor::from_text("Primeiro texto");
+    app.is_dirty = true;
+    app.save_current_note();
+
+    assert!(!app.is_dirty);
+    assert!(fs::read_to_string(&note_path)
+        .expect("read created")
+        .contains("Primeiro texto"));
+    assert!(conflict_copies(dir.path()).is_empty());
+}
+
+#[test]
+fn test_write_error_keeps_dirty_and_shows_no_saved_feedback() {
+    let dir = tempdir().expect("tempdir");
+    // Diretório pai inexistente: a casca não cria diretórios, como antes.
+    let note_path = dir.path().join("sem-diretorio").join("nota.md");
+
+    let mut app = TuiApp::new_with_vault(Some(dir.path().to_path_buf()), Some(note_path));
+    app.editor = Editor::from_text("Texto sem destino");
+    app.is_dirty = true;
+    app.last_edit_time = Some(Instant::now() - Duration::from_millis(1500));
+
+    assert!(app.check_autosave(), "autosave tenta após o debounce");
+    assert!(app.is_dirty, "erro de gravação mantém o buffer dirty");
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Erro ao gravar arquivo em disco")
+    );
+    assert!(
+        !app.status_text().contains("[✓ Salvo]"),
+        "erro não mostra feedback de salvo"
+    );
+}
