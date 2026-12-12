@@ -1,12 +1,15 @@
 //! Estado e controlador da aplicação TUI.
 
-use crate::editor::Editor;
+use crate::editor::{Editor, MARKDOWN_EDITOR_DESCRIPTOR};
 use crate::ui::ViewMode;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mandu_core::config::ManduConfig;
 use mandu_core::db::ManduDb;
 use mandu_core::linter::Linter;
 use mandu_core::refs::FuzzySearcher;
+use mandu_core::shell::{
+    DocumentEditor, DocumentSession, EditorShell, LocalStorage, SaveOutcome, ShellError,
+};
 use mandu_core::vault::Vault;
 use std::path::PathBuf;
 
@@ -60,6 +63,14 @@ pub struct TuiApp<'a> {
     pub save_as_input: String,
     pub save_as_initial: bool,
     pub is_about_open: bool,
+    /// Casca de editores (#55): única peça que fala com o storage local.
+    pub shell: EditorShell<LocalStorage>,
+    /// Sessão do documento aberto, com o hash base para a regra de
+    /// conflito (#56). Sincronizada com `current_file` pela casca.
+    pub session: Option<DocumentSession>,
+    /// Última cópia de conflito gerada, exibida na barra de status até um
+    /// salvamento normal.
+    pub last_conflict: Option<PathBuf>,
 }
 
 impl Default for TuiApp<'_> {
@@ -111,17 +122,43 @@ impl TuiApp<'_> {
             }
         }
 
-        if let Some(ref path) = file_path {
-            if path.is_file() {
-                if let Ok(content) = std::fs::read_to_string(path) {
-                    let note = Vault::parse_note_content(path, &content);
-                    word_count = note.word_count;
-                    editor = Editor::from_text(&content);
+        let mut shell = EditorShell::new(LocalStorage);
+        shell.register_editor(MARKDOWN_EDITOR_DESCRIPTOR);
+        let mut session = None;
+        let mut status_message = None;
 
-                    if let Some(ref d) = db {
-                        let path_str = path.to_string_lossy();
-                        backlink_count = d.get_backlinks(&path_str).map_or(0, |b| b.len());
+        if let Some(ref path) = file_path {
+            match shell.open(path) {
+                Ok((document, opened_session)) => {
+                    let mut loaded = Editor::new();
+                    if loaded.load(document).is_ok() {
+                        let note = Vault::parse_note_content(path, &loaded.get_text());
+                        word_count = note.word_count;
+                        editor = loaded;
+                        session = Some(opened_session);
+
+                        if let Some(ref d) = db {
+                            let path_str = path.to_string_lossy();
+                            backlink_count = d.get_backlinks(&path_str).map_or(0, |b| b.len());
+                        }
+                    } else {
+                        // Sem sessão com base: o primeiro salvamento cai na
+                        // regra de conflito e preserva o original, em vez de
+                        // sobrescrevê-lo com o buffer vazio.
+                        status_message = Some(format!(
+                            "Arquivo não é texto UTF-8 válido: {}",
+                            path.display()
+                        ));
                     }
+                }
+                Err(ShellError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                    session = Some(shell.open_new(path));
+                }
+                Err(ShellError::UnsupportedEditor { name, mime }) => {
+                    status_message = Some(format!("Nenhum editor registrado para {name} ({mime})"));
+                }
+                Err(error) => {
+                    status_message = Some(format!("Erro ao abrir arquivo: {error}"));
                 }
             }
         }
@@ -148,7 +185,7 @@ impl TuiApp<'_> {
             citation: CitationModalState::default(),
             is_peek_open: false,
             peek_content: None,
-            status_message: None,
+            status_message,
             db,
             last_edit_time: None,
             autosave_delay: std::time::Duration::from_millis(1000),
@@ -159,19 +196,34 @@ impl TuiApp<'_> {
             save_as_input: String::new(),
             save_as_initial: false,
             is_about_open: false,
+            shell,
+            session,
+            last_conflict: None,
         }
     }
 
-    pub fn open_note(&mut self, path: PathBuf) {
+    /// Abre uma nota pela casca, guardando o hash base na sessão. Em erro
+    /// (inexistente, ilegível ou sem editor registrado), a nota atual fica
+    /// intacta e o motivo vai para `status_message`.
+    pub fn open_note(&mut self, path: PathBuf) -> bool {
         if self.is_dirty {
             self.save_current_note();
         }
 
-        if path.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                let note = Vault::parse_note_content(&path, &content);
+        match self.shell.open(&path) {
+            Ok((document, session)) => {
+                let mut editor = Editor::new();
+                if editor.load(document).is_err() {
+                    self.status_message = Some(format!(
+                        "Arquivo não é texto UTF-8 válido: {}",
+                        path.display()
+                    ));
+                    return false;
+                }
+                let note = Vault::parse_note_content(&path, &editor.get_text());
                 self.word_count = note.word_count;
-                self.editor = Editor::from_text(&content);
+                self.editor = editor;
+                self.session = Some(session);
                 self.current_file = Some(path.clone());
                 self.is_dirty = false;
                 self.last_edit_time = None;
@@ -182,6 +234,16 @@ impl TuiApp<'_> {
                     let path_str = path.to_string_lossy();
                     self.backlink_count = db.get_backlinks(&path_str).map_or(0, |b| b.len());
                 }
+                true
+            }
+            Err(ShellError::UnsupportedEditor { name, mime }) => {
+                self.status_message =
+                    Some(format!("Nenhum editor registrado para {name} ({mime})"));
+                false
+            }
+            Err(error) => {
+                self.status_message = Some(format!("Erro ao abrir {}: {error}", path.display()));
+                false
             }
         }
     }
@@ -192,52 +254,104 @@ impl TuiApp<'_> {
                 .last_edit_time
                 .is_some_and(|last| last.elapsed() >= self.autosave_delay)
         {
-            self.save_current_note();
-            self.autosave_feedback_until =
-                Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+            // O feedback "[✓ Salvo]" só aparece em salvamento normal:
+            // conflito e erro têm aviso próprio e não fingem sucesso.
+            if matches!(self.save_current_note(), Some(SaveOutcome::Saved { .. })) {
+                self.autosave_feedback_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+            }
             true
         } else {
             false
         }
     }
 
-    pub fn save_current_note(&mut self) {
-        let content = self.editor.get_text();
+    /// Salva a nota atual pela casca, aplicando a regra de conflito (#56).
+    /// Devolve o desfecho, ou `None` em erro de gravação.
+    pub fn save_current_note(&mut self) -> Option<SaveOutcome> {
+        self.save_current_note_to(None)
+    }
+
+    fn save_current_note_to(&mut self, explicit_target: Option<PathBuf>) -> Option<SaveOutcome> {
+        // Bytes do editor pelo contrato da casca; os hooks de salvamento do
+        // Markdown (frontmatter, newline POSIX) são política de nota do
+        // Mandu e ficam entre o editor e a casca, como antes.
+        let content = String::from_utf8_lossy(&self.editor.content_bytes()).into_owned();
         let timestamp = chrono::Utc::now().to_rfc3339();
         let formatted = Linter::apply_save_hooks(&content, &timestamp);
-        if let Some(ref path) = self.current_file {
-            if std::fs::write(path, &formatted).is_ok() {
-                let note = Vault::parse_note_content(path, &formatted);
-                self.word_count = note.word_count;
-                if let Some(ref db) = self.db {
-                    let _ = db.index_note(&note);
-                }
-                self.is_dirty = false;
-                self.status_message = Some("Nota salva com sucesso".to_string());
-                self.autosave_feedback_until =
-                    Some(std::time::Instant::now() + std::time::Duration::from_millis(2500));
-            } else {
-                self.status_message = Some("Erro ao gravar arquivo em disco".to_string());
-            }
+
+        let target = explicit_target
+            .clone()
+            .or_else(|| self.current_file.clone())
+            .unwrap_or_else(|| {
+                self.vault_path
+                    .as_ref()
+                    .map(|v| v.join("nova_nota.md"))
+                    .unwrap_or_else(|| PathBuf::from("nova_nota.md"))
+            });
+        if explicit_target.is_some() {
+            self.current_file = Some(target.clone());
+        }
+
+        // Sessão sem correspondência com o destino (ex.: `current_file`
+        // trocado por fora) vira base desconhecida: arquivo existente cai
+        // na regra de conflito, arquivo novo é criado. Nunca sobrescreve
+        // às cegas.
+        let mut session = match self.session.take() {
+            Some(session) if explicit_target.is_some() || session.path() == target => session,
+            _ => DocumentSession::new(target.clone(), None),
+        };
+
+        let result = if explicit_target.is_some() {
+            self.shell
+                .save_as(&mut session, &target, formatted.as_bytes())
         } else {
-            let path = self
-                .vault_path
-                .as_ref()
-                .map(|v| v.join("nova_nota.md"))
-                .unwrap_or_else(|| PathBuf::from("nova_nota.md"));
-            if std::fs::write(&path, &formatted).is_ok() {
-                let note = Vault::parse_note_content(&path, &formatted);
+            self.shell.save(&mut session, formatted.as_bytes())
+        };
+
+        match result {
+            Ok(outcome @ SaveOutcome::Saved { .. }) => {
+                let note = Vault::parse_note_content(&target, &formatted);
                 self.word_count = note.word_count;
                 if let Some(ref db) = self.db {
                     let _ = db.index_note(&note);
                 }
-                self.current_file = Some(path);
+                self.current_file = Some(target);
                 self.is_dirty = false;
                 self.status_message = Some("Nota salva com sucesso".to_string());
                 self.autosave_feedback_until =
                     Some(std::time::Instant::now() + std::time::Duration::from_millis(2500));
-            } else {
+                self.last_conflict = None;
+                self.session = Some(session);
+                Some(outcome)
+            }
+            Ok(SaveOutcome::Conflict { conflict_path, .. }) => {
+                // Conflito é salvamento concluído na cópia: limpa o dirty
+                // para o autosave não gerar cópias em loop, não indexa o
+                // buffer como se estivesse no destino e avisa visivelmente.
+                let note = Vault::parse_note_content(&target, &formatted);
+                self.word_count = note.word_count;
+                self.is_dirty = false;
+                self.autosave_feedback_until = None;
+                let conflict_name = conflict_path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| conflict_path.display().to_string());
+                self.status_message = Some(format!(
+                    "Conflito: destino alterado por fora; edição gravada em {conflict_name}"
+                ));
+                self.last_conflict = Some(conflict_path.clone());
+                self.session = Some(session);
+                Some(SaveOutcome::Conflict {
+                    path: target,
+                    conflict_path,
+                })
+            }
+            Err(_) => {
                 self.status_message = Some("Erro ao gravar arquivo em disco".to_string());
+                self.autosave_feedback_until = None;
+                self.session = Some(session);
+                None
             }
         }
     }
@@ -286,11 +400,14 @@ impl TuiApp<'_> {
 
     pub fn escape_hatch_editor(&mut self) {
         if let Some(path) = self.current_file.clone() {
-            self.save_current_note();
+            let outcome = self.save_current_note();
             let editor = Self::get_editor_command();
             let _ = std::process::Command::new(&editor).arg(&path).status();
-            self.open_note(path);
-            self.status_message = Some(format!("Retornado de {editor}"));
+            // Reabrir faz rebase do hash: a edição externa é a nova base.
+            // Aviso de conflito/erro não é apagado pelo retorno.
+            if self.open_note(path) && !matches!(outcome, Some(SaveOutcome::Conflict { .. })) {
+                self.status_message = Some(format!("Retornado de {editor}"));
+            }
         } else {
             self.status_message = Some("Nenhum arquivo ativo para editar externamente".to_string());
         }
@@ -535,15 +652,18 @@ impl TuiApp<'_> {
             .as_ref()
             .is_some_and(|p| p.file_name().and_then(|s| s.to_str()) != Some("nova_nota.md"));
 
-        self.current_file = Some(target_path.clone());
-        self.save_current_note();
+        // Destino explícito escolhido no modal: a casca faz rebase e grava
+        // nele (semântica atual do Salvar Como), sem cópia de conflito.
+        let outcome = self.save_current_note_to(Some(target_path));
         self.is_save_as_open = false;
         self.save_as_input.clear();
-        if (is_rename && was_named) || (is_rename && file_name != "nova_nota.md") {
-            self.status_message = Some(format!("Salvo como: {file_name}"));
+        if matches!(outcome, Some(SaveOutcome::Saved { .. })) {
+            if (is_rename && was_named) || (is_rename && file_name != "nova_nota.md") {
+                self.status_message = Some(format!("Salvo como: {file_name}"));
+            }
+            self.autosave_feedback_until =
+                Some(std::time::Instant::now() + std::time::Duration::from_millis(2500));
         }
-        self.autosave_feedback_until =
-            Some(std::time::Instant::now() + std::time::Duration::from_millis(2500));
     }
 
     /// Processa eventos de teclado sem utilizar teclas de função (F1-F12)
@@ -876,8 +996,20 @@ impl TuiApp<'_> {
             self.word_count.to_string()
         };
 
+        let conflict_indicator = self
+            .last_conflict
+            .as_ref()
+            .map(|path| {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                format!(" [⚠ Conflito: {name}]")
+            })
+            .unwrap_or_default();
+
         format!(
-            "{file_name}{dirty_indicator}  ({words_formatted} pal. | 🔗 {} backlinks)  [ {} (Ctrl+T) ]  [ ^R Citar ]  [ ^H Ajuda ]",
+            "{file_name}{dirty_indicator}{conflict_indicator}  ({words_formatted} pal. | 🔗 {} backlinks)  [ {} (Ctrl+T) ]  [ ^R Citar ]  [ ^H Ajuda ]",
             self.backlink_count,
             self.mode.label()
         )

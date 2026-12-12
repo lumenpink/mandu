@@ -11,6 +11,7 @@ pub mod linter;
 pub mod peek;
 pub mod preview;
 pub mod refs;
+pub mod shell;
 pub mod updater;
 pub mod vault;
 

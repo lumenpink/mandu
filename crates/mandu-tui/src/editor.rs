@@ -1,6 +1,18 @@
 //! Wrapper de ratatui-textarea e escape hatch para $EDITOR.
+//!
+//! É também o editor de Markdown registrado na casca (#55): implementa
+//! `mandu_core::shell::DocumentEditor`, recebendo bytes + metadados e
+//! devolvendo bytes, sem falar com disco.
 
+use mandu_core::shell::{Document, DocumentEditor, DocumentMeta, EditorDescriptor, EditorError};
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
+
+/// Descritor do editor de Markdown na casca: registrado por extensão/MIME.
+pub const MARKDOWN_EDITOR_DESCRIPTOR: EditorDescriptor = EditorDescriptor {
+    id: "markdown",
+    extensions: &["md", "markdown", "txt"],
+    mime_types: &["text/markdown", "text/plain"],
+};
 
 /// Categoria de lista detectada no texto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +108,7 @@ pub fn renumber_ordered_list_from(
 
 pub struct Editor<'a> {
     pub textarea: TextArea<'a>,
+    meta: Option<DocumentMeta>,
 }
 
 impl Default for Editor<'_> {
@@ -109,7 +122,10 @@ impl Editor<'_> {
     pub fn new() -> Self {
         let mut textarea = TextArea::default();
         textarea.set_wrap_mode(WrapMode::WordOrGlyph);
-        Self { textarea }
+        Self {
+            textarea,
+            meta: None,
+        }
     }
 
     #[must_use]
@@ -117,7 +133,10 @@ impl Editor<'_> {
         let lines: Vec<String> = text.lines().map(ToString::to_string).collect();
         let mut textarea = TextArea::new(lines);
         textarea.set_wrap_mode(WrapMode::WordOrGlyph);
-        Self { textarea }
+        Self {
+            textarea,
+            meta: None,
+        }
     }
 
     #[must_use]
@@ -195,5 +214,37 @@ impl Editor<'_> {
         textarea.move_cursor(CursorMove::Jump((row + 1) as u16, new_col as u16));
         self.textarea = textarea;
         true
+    }
+}
+
+impl DocumentEditor for Editor<'_> {
+    fn descriptor(&self) -> EditorDescriptor {
+        MARKDOWN_EDITOR_DESCRIPTOR
+    }
+
+    fn load(&mut self, document: Document) -> Result<(), EditorError> {
+        if !MARKDOWN_EDITOR_DESCRIPTOR.accepts(&document.meta) {
+            return Err(EditorError::Unsupported {
+                name: document.meta.name,
+                mime: document.meta.mime,
+            });
+        }
+        // Valida antes de tocar no buffer: documento inválido preserva o
+        // conteúdo anterior do editor.
+        let text = String::from_utf8(document.bytes).map_err(|_| EditorError::InvalidUtf8)?;
+        let lines: Vec<String> = text.lines().map(ToString::to_string).collect();
+        let mut textarea = TextArea::new(lines);
+        textarea.set_wrap_mode(WrapMode::WordOrGlyph);
+        self.textarea = textarea;
+        self.meta = Some(document.meta);
+        Ok(())
+    }
+
+    fn content_bytes(&self) -> Vec<u8> {
+        self.get_text().into_bytes()
+    }
+
+    fn meta(&self) -> Option<&DocumentMeta> {
+        self.meta.as_ref()
     }
 }
