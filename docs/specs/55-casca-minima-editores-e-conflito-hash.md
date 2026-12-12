@@ -199,3 +199,16 @@ Ao salvar, a casca relê o destino e compara o hash atual com o hash base:
 - Editor de Markdown é baseado em linhas: `load`/`content_bytes` normalizam
   a newline final do buffer, como o editor já fazia; os hooks restauram a
   newline POSIX ao gravar. Editores binários futuros recebem bytes exatos.
+
+## Resultado da validação (2026-12-12, branch do #55)
+
+- Baseline antes da refatoração, na `main`: `tui_autosave_test` (8 testes) e
+  `tui_save_as_test` (2 testes) verdes.
+- Testes novos vermelhos antes da implementação (casca inexistente) e verdes
+  depois: `shell_editor_contract_test` (12 testes) e
+  `tui_shell_conflict_test` (13 testes, incluindo erro de escrita mantendo
+  `is_dirty` e criação de nota inicialmente inexistente).
+- `cargo fmt --check` limpo; `cargo clippy --all-targets -- -D warnings` com
+  exit 0 (avisos de manifesto pré-existentes sobre dependências não usadas
+  não são do diff); `cargo test --all-targets` verde em todos os binários de
+  teste do workspace; `cccp hygiene` aprovado.
