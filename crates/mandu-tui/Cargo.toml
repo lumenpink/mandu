@@ -17,6 +17,8 @@ clap = { version = "4.5", features = ["derive"] }
 anyhow = "1.0"
 chrono = "0.4"
 unicode-width = "0.2"
+# Engine de planilhas (#61): crate do Joaju, só no registro local da Gambi.
+joaju-planilhas = { version = "=0.1.0-dev.3", registry = "lumen" }
 
 [lib]
 name = "mandu_tui"
@@ -24,3 +26,4 @@ path = "src/lib.rs"
 
 [dev-dependencies]
 tempfile = "3.10"
+joaju-planilhas = { version = "=0.1.0-dev.3", registry = "lumen" }
