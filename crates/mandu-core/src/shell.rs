@@ -68,12 +68,18 @@ pub struct Document {
     pub bytes: Vec<u8>,
 }
 
-/// Armazenamento atrás da casca. Neste marco, só o local; o Mocambo (#57)
-/// entra como outra implementação desta trait.
+/// Armazenamento atrás da casca: local, em memória (testes) e Mocambo via
+/// WebDAV (#57, feature `storage-mocambo`).
 pub trait Storage {
     /// Lê os bytes do destino. `NotFound` significa "não existe".
     fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
     /// Grava os bytes no destino, substituindo o conteúdo anterior.
+    ///
+    /// Storage com escrita condicional (Mocambo/ETag) devolve
+    /// `io::ErrorKind::AlreadyExists` quando o destino mudou entre a última
+    /// leitura e esta escrita e **nada foi gravado**; a casca trata esse
+    /// sinal como conflito e grava a cópia ao lado. Storage sem condição
+    /// (local, memória) nunca produz esse kind.
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
     /// Se o destino existe.
     fn exists(&self, path: &Path) -> bool;
@@ -379,7 +385,16 @@ impl<S: Storage> EditorShell<S> {
             // Destino como a sessão o deixou, ou já com exatamente estes
             // bytes: gravar (ou confirmar) sem cópia de conflito.
             if current_hash.as_deref() != Some(&new_hash) {
-                self.storage.write(&session.path, bytes)?;
+                match self.storage.write(&session.path, bytes) {
+                    Ok(()) => {}
+                    // Escrita condicional recusou: o destino mudou entre a
+                    // releitura acima e a gravação (janela TOCTOU, #57).
+                    // Nada foi sobrescrito; cai para a cópia de conflito.
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        return self.write_conflict_copy(session, bytes, conflict_label);
+                    }
+                    Err(error) => return Err(ShellError::Io(error)),
+                }
             }
             session.base_hash = Some(new_hash);
             return Ok(SaveOutcome::Saved {
@@ -389,12 +404,7 @@ impl<S: Storage> EditorShell<S> {
 
         // Divergiu da base: alteração, remoção ou criação externa. Não
         // sobrescreve; grava cópia ao lado e mantém a base intacta.
-        let conflict_path = self.unique_conflict_path(&session.path, conflict_label);
-        self.storage.write(&conflict_path, bytes)?;
-        Ok(SaveOutcome::Conflict {
-            path: session.path.clone(),
-            conflict_path,
-        })
+        self.write_conflict_copy(session, bytes, conflict_label)
     }
 
     /// Salvar Como explícito: a usuária escolheu o destino, então a sessão
@@ -418,18 +428,34 @@ impl<S: Storage> EditorShell<S> {
         self.save(session, bytes)
     }
 
-    /// Primeira cópia livre para o rótulo: `nome.conflito-<rótulo>.ext`,
-    /// depois `-2`, `-3`, … Cópia de conflito nunca sobrescreve outra cópia.
-    fn unique_conflict_path(&self, path: &Path, label: &str) -> PathBuf {
-        let candidate = conflict_path_for(path, label);
-        if !self.storage.exists(&candidate) {
-            return candidate;
-        }
-        let mut suffix = 2_u64;
+    /// Grava os bytes na cópia de conflito ao lado do destino, sem atualizar
+    /// a base da sessão. Se a cópia escolhida aparecer entre o `exists` e a
+    /// escrita condicional, tenta o próximo sufixo em vez de sobrescrever.
+    fn write_conflict_copy(
+        &self,
+        session: &DocumentSession,
+        bytes: &[u8],
+        conflict_label: &str,
+    ) -> Result<SaveOutcome, ShellError> {
+        let mut suffix = 1_u64;
         loop {
-            let candidate = conflict_path_for(path, &format!("{label}-{suffix}"));
+            let label = if suffix == 1 {
+                conflict_label.to_string()
+            } else {
+                format!("{conflict_label}-{suffix}")
+            };
+            let candidate = conflict_path_for(&session.path, &label);
             if !self.storage.exists(&candidate) {
-                return candidate;
+                match self.storage.write(&candidate, bytes) {
+                    Ok(()) => {
+                        return Ok(SaveOutcome::Conflict {
+                            path: session.path.clone(),
+                            conflict_path: candidate,
+                        });
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(ShellError::Io(error)),
+                }
             }
             suffix += 1;
         }
