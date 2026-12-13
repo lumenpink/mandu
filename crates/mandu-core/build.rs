@@ -9,6 +9,16 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let target = env::var("TARGET").unwrap_or_else(|_| "x86_64-unknown-linux-gnu".to_string());
     println!("cargo:rerun-if-changed=build.rs");
+    for var in [
+        "GAMBI_2LP_IN_TOKEN",
+        "GIT_2LP_TOKEN",
+        "REGISTRY_TOKEN",
+        "LUMEN_REGISTRY_TOKEN",
+        "FORGEJO_TOKEN",
+        "JOAJU_STATIC_VERSION",
+    ] {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
 
     // No Android, motores pesados C-ABI (Typst/PDF) sao desativados;
     // a vinculacao da staticlib de Linux causaria conflitos com Bionic libc e libstd.
@@ -62,7 +72,14 @@ fn main() {
                 .or_else(|_| env::var("REGISTRY_TOKEN"))
                 .or_else(|_| env::var("LUMEN_REGISTRY_TOKEN"))
                 .or_else(|_| env::var("FORGEJO_TOKEN"))
-                .unwrap_or_else(|_| "2c1912103419968a307522910a2ebe375fa69ecc".to_string());
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "Token de registro ausente: defina GAMBI_2LP_IN_TOKEN \
+                         (ou GIT_2LP_TOKEN, REGISTRY_TOKEN, LUMEN_REGISTRY_TOKEN, \
+                         FORGEJO_TOKEN) para baixar o artefato estatico do joaju. \
+                         Nao ha fallback hardcoded por seguranca (mandu#74)."
+                    )
+                });
             let token = token.strip_prefix("Bearer ").unwrap_or(&token).to_string();
 
             let status = Command::new("curl")
