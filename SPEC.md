@@ -17,13 +17,13 @@ status: v0.1.0-draft
 2. **Pipeline Único de Renderização via Joaju:** Não existem dois motores de renderização (um HTML/CSS para tela e outro para PDF). Toda visualização do documento passa diretamente pelo motor em Rust do **Joaju** (Typst + módulos científicos nativos), garantindo que o preview na tela seja exatamente idêntico ao PDF final nos perfis `trabalho-ufsc`, `abnt` (NBR 14724) e `vancouver`.
 3. **Core Desacoplado (Multi-View):** Toda a regra de negócio, indexação em banco de dados, leitura de arquivos e integração com o Joaju vivem isolados na biblioteca `mandu-core`. As interfaces **`mandu-tui`** (`ratatui`) e **`mandu-gui`** (`egui`) atuam exclusivamente como camadas de apresentação.
 4. **Zero Interfaces de Configuração:** O aplicativo não possui menus ou janelas de preferências. Configurações de infraestrutura do sistema ficam em `~/.config/mandu/config.toml`. Configurações tipográficas e de compilação vivem exclusivamente no YAML Frontmatter de cada nota.
-5. **Sincronização Desacoplada:** O Mandu opera diretamente sobre arquivos `.md` no sistema de arquivos local. A sincronização entre dispositivos (Debian Linux, servidor `baquara` e tablet Android) é delegada integralmente ao **Syncthing** e ao **Git**, sendo monitorada em tempo real via *file watcher*.
+5. **Fonte da verdade no Mocambo (ADR-006, 2026-12-13):** o servidor do Mocambo é a fonte da verdade dos arquivos, com sync seletivo (pastas escolhidas ficam integrais no disco para offline longo, o resto é drive virtual) e conflito resolvido no servidor. Isso substitui o desenho anterior de sincronização delegada ao Syncthing/Git. O Mandu continua funcional isolado, sem amarras: vault local sem Mocambo segue funcionando, e a compatibilidade total com Obsidian + joaju-obsidian é requisito (mandu#71).
 
 ---
 
 # 2. Estrutura do Cargo Workspace
 
-O repositório utiliza um Cargo Workspace unificado para compartilhar tipos e compilar tanto para Desktop (Linux X11/Wayland) quanto para Mobile (Android ARM64 via Termux para TUI e APK nativo para GUI):
+Monorepo reunificado em 2026-12-13 (mandu#72), com histórico preservado dos repos que viviam separados; ver `docs/historico-repos-separados.md`. Os `default-members` são `mandu-core`, `mandu-tui` e `mandu-cli`. O repositório utiliza um Cargo Workspace unificado para compartilhar tipos e compilar tanto para Desktop (Linux X11/Wayland) quanto para Mobile (Android ARM64 via Termux para TUI e APK nativo para GUI):
 
 ~~~text
 mandu/
@@ -236,7 +236,7 @@ O Mandu integra distribuição soberana na infraestrutura da **Banca** (`https:/
 O Mandu disponibiliza aplicativo móvel nativo para Android desenvolvido em **Dioxus 0.7** (`crates/mandu-mobile`):
 * **Foco em Escrita Touch Nativa:** Utiliza a WebView nativa da plataforma com um elemento `<textarea>` dedicado, garantindo suporte irrestrito a teclados virtuais do Android (Gboard, SwiftKey), autocorreção, predição, acentuação em português e alças de seleção de texto nativas.
 * **Barra de Ações Rápidas (`QuickToolbar`):** Barra tátil posicionada diretamente sobre o teclado virtual contendo atalhos frequentes para links wiki (`[[ ]]`), cabeçalhos (`#`), tarefas (`- [ ]`), estilos (`**`, `*`), fórmulas matemáticas (`$`) e blocos de código/Joaju (````).
-* **Gestão de Cofre Desacoplada (Zero-Cloud):** Opera estritamente sobre caminhos de diretório local no dispositivo (ex.: `/storage/emulated/0/Documents/Mandu`), delegando a sincronização entre dispositivos a ferramentas autônomas de terceiros (como o Syncthing). O `mandu-core` permanece como o motor exclusivo de parsing, indexação SQLite FTS5 e salvamento atômico POSIX.
+* **Gestão de Cofre Desacoplada (Zero-Cloud):** Opera estritamente sobre caminhos de diretório local no dispositivo (ex.: `/storage/emulated/0/Documents/Mandu`), com a sincronização entre dispositivos pelo Mocambo (ADR-006), sem depender de ferramentas de terceiros como o Syncthing. O `mandu-core` permanece como o motor exclusivo de parsing, indexação SQLite FTS5 e salvamento atômico POSIX.
 * **Prévia Rica Reativa:** Alternância rápida entre os modos `Editor` e `Preview`, renderizando Markdown com estilização brutalista, diagramas Joaju e notação matemática Typst.
 * **Distribuição Soberana na Pratilera (`in.twolp.mandu`):** Estrutura canônica de metadados Fastlane (`pt-BR`, `en-US` e `icon.png` RGBA 8-bit de 512x512) e script de empacotamento `scripts/package-apk.sh` com suporte a compilação cruzada via Dioxus CLI (`dx build --platform android`) e assinatura oficial via `~/.android/in_twolp_release.keystore`.
 
@@ -260,7 +260,7 @@ Consolidação da auditoria realizada sobre os plugins anteriormente ativos no O
 | **Sumário / Painel de Etiquetas / Contador** | **Core (MVP)** | Extraídos em tempo real da AST (`pulldown-cmark`) e da tabela `tags`. |
 | **Tela (Canvas) / Slides / Gráfico Global** | **Eliminado** | Removidos. Diagramas são escritos declarativamente nos motores do Joaju (`d2`, `mermaid`, `graphviz`). |
 | **Ver Propriedades / Metadata Menu / Multi Prop.**| **Eliminado** | Removidos. O YAML Frontmatter é editado diretamente como texto puro no editor. |
-| **Recuperação de Arquivos / Sync / Publish** | **Eliminado** | Removidos. Versionamento e sincronização delegados ao Git + Syncthing. |
+| **Recuperação de Arquivos / Sync / Publish** | **Mocambo** | Sincronização e fonte da verdade no servidor do Mocambo (ADR-006), com sync seletivo e conflito no servidor. |
 | **Gravador de Áudio** | **Eliminado** | Removido do escopo. |
 
 ---
