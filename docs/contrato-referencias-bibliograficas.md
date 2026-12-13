@@ -1,6 +1,6 @@
 # Contrato de referências bibliográficas — Mandu, tatupeba/Zotero e Joaju
 
-- **Versão do contrato:** 1 (proposta para revisão)
+- **Versão do contrato:** 1 (aprovado pela Lumen em 2026-12-13)
 - **Data:** 2026-12-13
 - **Estado:** em desenvolvimento. Este documento busca o melhor desenho,
   sem compromisso de compatibilidade reversa com o formato atual das notas
@@ -455,29 +455,28 @@ formatos; referências são geradas, então regenerar é o caminho.
 | Joaju | Resolve `[@k]`, `@k`, `[[k\|p.]]` só no HTML, com modelo de 7 campos; PDF usa `.bib`/CSL de exemplo embutido; Vancouver é numeração sobre entrada ABNT; sem extrato, ano-letra, narrativa ou diagnóstico | Resolvedor único HTML+PDF a partir dos MDs; modelo completo; sintaxe da seção 6 com extrato e controle de página; ABNT e Vancouver de verdade; diagnósticos explícitos. O `.bib` de exemplo e o caminho Typst com bibliografia embutida são removidos |
 | Base Obsidian | 34 referências com FM mínimo, autores wikilink, extratos em callout sem âncora; notas de autor consultam `authors` via Dataview | Regeneração pelo tatupeba no formato novo; consulta das notas de autor passa a usar `author_links` ou o campo estruturado; citações `@citekey` existentes nos documentos são migradas para `[@citekey]` por ferramenta de migração do Mandu, com relatório |
 
-## 11. Decisões pendentes da Lumen
+## 11. Decisões aprovadas
 
-O contrato está escrito com recomendação em cada item; nenhum deles
-trava a revisão do documento.
+As seis decisões abaixo foram aprovadas pela Lumen em 2026-12-13,
+seguindo as recomendações da proposta original. Elas fazem parte do
+contrato versão 1 e não estão mais em aberto.
 
-1. **Sintaxe do modo direto.** Recomendação: `![@citekey#^extrato-…]`,
-   por analogia com embed do Obsidian. Alternativa: atributo
-   `[@citekey#^extrato-…, modo=direto]`, mais explícito e mais verboso.
-2. **Idioma dos campos do FM.** Recomendação: inglês (`type`, `title`,
-   `authors`), que é o que Zotero, CSL e o restante do ecossistema já
-   falam, com `referencia_contrato` como única exceção nomeada.
-   Alternativa: português integral.
-3. **`author_links` derivado.** Manter wikilinks de autor gerados para
-   as notas de autor e Dataview, ou aposentar nota de autor e deixar o
-   índice do Mandu responder quem escreveu o quê. Recomendação: manter
-   derivado, custo baixo e preserva o jardim atual.
-4. **Cor do extrato como código.** Registrar a cor no cabeçalho já está
-   no contrato; falta decidir se cor ganha significado no ecossistema
-   (ex. amarelo = citar, verde = discordar) e filtro no picker.
-   Recomendação: registrar agora, significar depois, com o uso real.
-5. **`apud` e citação de citação.** Fora da versão 1. Recomendação:
-   entrar só quando um documento real precisar, com sintaxe Pandoc
-   estendida, em vez de desenhar no vazio.
-6. **Onde mora este contrato.** Recomendação: este documento no repo do
-   Mandu como fonte, com tickets nos três repos apontando para ele; se
-   um dia houver repo de especificações da Tulipa, ele migra inteiro.
+1. **Sintaxe do modo direto:** `![@citekey#^extrato-…]`, por analogia
+   com embed do Obsidian. A alternativa com atributo explícito
+   (`modo=direto`) foi descartada.
+2. **Idioma dos campos do FM:** inglês (`type`, `title`, `authors`),
+   que é o que Zotero, CSL e o restante do ecossistema já falam, com
+   `referencia_contrato` como única exceção nomeada.
+3. **`author_links` derivado:** mantido. Os wikilinks de autor gerados
+   para as notas de autor e Dataview continuam existindo, preservando o
+   jardim atual; nota de autor não é aposentada.
+4. **Cor do extrato como código:** a cor é registrada no cabeçalho do
+   extrato desde já; o significado dela no ecossistema (ex. amarelo =
+   citar, verde = discordar) e filtro no picker ficam para depois, com
+   o uso real.
+5. **`apud` e citação de citação:** fora da versão 1. Entra só quando
+   um documento real precisar, com sintaxe Pandoc estendida, em vez de
+   desenhar no vazio.
+6. **Onde mora este contrato:** este documento, no repo do Mandu, é a
+   fonte; os tickets nos três repos apontam para ele. Se um dia houver
+   repo de especificações da Tulipa, ele migra inteiro.
