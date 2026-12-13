@@ -3,6 +3,17 @@ members = [
     "crates/mandu-core",
     "crates/mandu-tui",
     "crates/mandu-cli",
+    "crates/mandu-mobile",
+    "crates/mandu-gui",
+    "crates/mandu-server",
+    "crates/mandu-web",
+]
+# Build do dia a dia não paga Dioxus/egui/Axum: os crates reunificados
+# (mandu#72) compilam sob demanda (-p) e em jobs próprios de CI.
+default-members = [
+    "crates/mandu-core",
+    "crates/mandu-tui",
+    "crates/mandu-cli",
 ]
 resolver = "2"
 

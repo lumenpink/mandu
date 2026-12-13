@@ -19,3 +19,17 @@ rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=-Wl,--allow-mul
 
 [target.x86_64-pc-windows-gnu]
 rustflags = ["-C", "link-arg=-Wl,--allow-multiple-definition"]
+
+# Alvos Android do mandu-mobile (reunificado em mandu#72; antes viviam no
+# .cargo/config.toml do repo separado).
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,--allow-multiple-definition"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,--allow-multiple-definition"]
+
+[target.armv7-linux-androideabi]
+rustflags = ["-C", "link-arg=-Wl,--allow-multiple-definition"]
+
+[target.i686-linux-android]
+rustflags = ["-C", "link-arg=-Wl,--allow-multiple-definition"]

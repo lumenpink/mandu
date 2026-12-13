@@ -7,17 +7,30 @@ Este projeto adota a norma **[GOST](https://codeberg.org/lumenpink/gost)** (vers
 Documentação e especificação técnica: consulte [SPEC.md](./SPEC.md).
 
 ## 🏗 Arquitetura do Workspace
+
+Monorepo reunificado em 2026-12-13 (mandu#72): os repos que viviam separados
+(`mandu-mobile`, `mandu-gui`, `mandu-server`, `mandu-web`) voltaram para este
+workspace com histórico preservado. O mapa dos tickets antigos está em
+[docs/historico-repos-separados.md](docs/historico-repos-separados.md);
+referência canônica de ticket antigo é `repo#número`, porque os números colidem.
+
 - `crates/mandu-core`: Núcleo de domínio, cofre, indexador SQLite (FTS5) e resolvedor de notas.
 - `crates/mandu-tui`: Interface TUI nativa de terminal.
-- `crates/mandu-gui`: Interface gráfica nativa acelerada por GPU.
 - `crates/mandu-cli`: Utilitários CLI e processamento.
-- `crates/mandu-server`: Servidor HTTP e API de sincronização.
+- `crates/mandu-mobile`: Aplicativo Android em Dioxus 0.7.
+- `crates/mandu-gui`: Interface gráfica desktop em egui/eframe.
+- `crates/mandu-server`: Servidor HTTP REST (Axum).
+- `crates/mandu-web`: Cliente web em Dioxus 0.7 (WASM), sobre o crate `mandu-mobile`.
+
+Os `default-members` do workspace são só `mandu-core`, `mandu-tui` e
+`mandu-cli`: o build do dia a dia não compila Dioxus, egui nem Axum. Os demais
+crates compilam sob demanda, por exemplo `cargo check -p mandu-mobile`.
 
 ## 🚀 Como Iniciar
 ```bash
 # Executar conformidade e testes
 cccp check --strict
-cargo test --all-targets
+cargo test   # default-members: core, TUI e CLI
 
 # Executar a interface TUI ou GUI
 cargo run -p mandu-tui

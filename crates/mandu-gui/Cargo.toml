@@ -9,8 +9,8 @@ homepage = "https://mandu.2lp.in"
 description = "Interface Desktop GPU (egui) e Terminal para o ecossistema Mandu"
 
 [dependencies]
-mandu-core = { version = "=0.1.0-dev.429", registry = "gambi", default-features = true }
-mandu-tui = { version = "=0.1.0-dev.429", registry = "gambi" }
+mandu-core = { path = "../mandu-core" }
+mandu-tui = { path = "../mandu-tui" }
 anyhow = "1.0"
 eframe = "0.30"
 egui = "0.30"
@@ -29,9 +29,3 @@ path = "src/lib.rs"
 name = "mandu-desktop"
 path = "src/main.rs"
 
-[profile.release]
-opt-level = 3
-lto = "fat"
-codegen-units = 1
-panic = "abort"
-strip = true

@@ -14,8 +14,8 @@ chrono = "0.4"
 pulldown-cmark = "0.12"
 thiserror = "2.0"
 async-trait = "0.1"
-joaju = { version = "=0.2.0-dev.140", registry = "gambi", default-features = false }
-mandu-core = { version = "=0.1.0-dev.429", registry = "gambi", default-features = false }
+joaju = { version = "=0.2.0-dev.254", registry = "gambi", default-features = false }
+mandu-core = { path = "../mandu-core", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1", features = ["time", "sync"] }

@@ -7,7 +7,7 @@ authors = ["Lúmen"]
 description = "Mandu REST API & Sync server powered by Axum"
 
 [dependencies]
-mandu-core = { version = "=0.1.0-dev.421", registry = "gambi", default-features = true }
+mandu-core = { path = "../mandu-core" }
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1.0", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }

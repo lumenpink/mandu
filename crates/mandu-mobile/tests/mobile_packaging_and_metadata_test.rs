@@ -130,6 +130,7 @@ fn test_package_apk_script_standalone_root_resolution() {
 }
 
 #[test]
+#[ignore = "reunificacao mandu#72: CI do mobile vira job por caminho no monorepo; workflow proprio do repo separado foi descartado"]
 fn test_forgejo_workflow_container_credentials() {
     let root = repo_root();
     let ci_path = root.join(".forgejo/workflows/ci.yml");

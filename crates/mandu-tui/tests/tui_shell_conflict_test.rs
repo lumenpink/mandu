@@ -295,9 +295,11 @@ fn test_open_note_invalid_utf8_preserves_current_note() {
 fn test_open_note_without_registered_editor_preserves_current_note() {
     let dir = tempdir().expect("tempdir");
     let note_path = dir.path().join("nota.md");
-    let sheet_path = dir.path().join("planilha.xlsx");
+    // Extensão sem editor registrado na casca. Era planilha.xlsx, mas a
+    // grade do #61 registrou editor para xlsx/csv e o teste ficou velho.
+    let sheet_path = dir.path().join("arquivo.bin");
     fs::write(&note_path, "Nota boa").expect("write note");
-    fs::write(&sheet_path, "PK\x03\x04").expect("write sheet");
+    fs::write(&sheet_path, [0x50, 0x4b, 0x03, 0x04]).expect("write sheet");
 
     let mut app = TuiApp::new_with_vault(Some(dir.path().to_path_buf()), Some(note_path.clone()));
     app.open_note(sheet_path);
