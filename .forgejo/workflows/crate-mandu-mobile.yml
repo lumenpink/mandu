@@ -1,0 +1,67 @@
+name: "CI crate mandu-mobile (por caminho)"
+
+# mandu#76: crates fora dos default-members so compilam quando o caminho
+# deles, do mandu-core ou dos manifestos do workspace muda.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'crates/mandu-mobile/**'
+      - 'crates/mandu-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.forgejo/workflows/crate-mandu-mobile.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'crates/mandu-mobile/**'
+      - 'crates/mandu-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.forgejo/workflows/crate-mandu-mobile.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTC_WRAPPER: ""
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    name: "Check e testes mandu-mobile"
+    runs-on: ubuntu-latest
+    container:
+      image: gambi.2lp.in/lumen/gost-ci-cross:latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "1"
+      CARGO_PROFILE_TEST_DEBUG: "1"
+      GAMBI_2LP_IN_TOKEN: ${{ secrets.GAMBI_2LP_IN_TOKEN }}
+      GIT_2LP_TOKEN: ${{ secrets.GIT_2LP_TOKEN }}
+      REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+      LUMEN_REGISTRY_TOKEN: ${{ secrets.LUMEN_REGISTRY_TOKEN }}
+      FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+    steps:
+      - name: "Checkout repository"
+        uses: https://github.com/actions/checkout@v4
+
+      - name: "Configure Canonical Gambi Cargo Registry"
+        run: |
+          mkdir -p "$HOME/.cargo"
+          printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$HOME/.cargo/config.toml"
+          TOKEN="${{ secrets.GAMBI_2LP_IN_TOKEN || secrets.GIT_2LP_TOKEN || secrets.LUMEN_REGISTRY_TOKEN || secrets.REGISTRY_TOKEN || secrets.FORGEJO_TOKEN }}"
+          RAW_TOKEN="${TOKEN#Bearer }"
+          if [ -n "$RAW_TOKEN" ]; then
+            printf '[registries.gambi]\ntoken = "%s"\n' "$RAW_TOKEN" > "$HOME/.cargo/credentials.toml"
+          fi
+
+      - name: "Cargo check mandu-mobile"
+        run: cargo check -p mandu-mobile --all-targets
+
+      - name: "Cargo test mandu-mobile"
+        run: cargo test -p mandu-mobile

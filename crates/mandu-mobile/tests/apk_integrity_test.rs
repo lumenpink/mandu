@@ -72,15 +72,15 @@ fn test_cargo_toml_requires_updated_mandu_core_and_android_config() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let cargo_toml =
         std::fs::read_to_string(manifest_dir.join("Cargo.toml")).expect("Cargo.toml must exist");
+    // Monorepo (mandu#72): mandu-core vem por path do workspace, sempre
+    // na versao atual, sem pin de registro para ficar defasado.
     assert!(
-        cargo_toml.contains("mandu-core = { version = \"=0.1.0-dev.429\"")
-            || cargo_toml.contains("mandu-core = { version = \"=0.1.0-dev.426+20261120.6d9a03c\"")
-            || cargo_toml.contains("mandu-core = { version = \"=0.1.0-dev.426\""),
-        "Cargo.toml must require updated mandu-core"
+        cargo_toml.contains("mandu-core = { path = \"../mandu-core\""),
+        "Cargo.toml must use mandu-core from the workspace"
     );
 
-    let config_toml = std::fs::read_to_string(manifest_dir.join(".cargo/config.toml"))
-        .expect(".cargo/config.toml must exist");
+    let config_toml = std::fs::read_to_string(manifest_dir.join("../../.cargo/config.toml"))
+        .expect(".cargo/config.toml da raiz do workspace must exist");
     assert!(
         config_toml.contains("[target.aarch64-linux-android]"),
         ".cargo/config.toml must configure aarch64-linux-android"

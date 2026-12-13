@@ -123,26 +123,27 @@ fn test_package_apk_script_standalone_root_resolution() {
     let script_content = fs::read_to_string(&script_path).expect("ler script");
 
     assert!(
-        script_content.contains("CRATE_DIR=\"$REPO_ROOT\"")
-            || script_content.contains("CRATE_DIR=$REPO_ROOT"),
-        "Script deve resolver CRATE_DIR para REPO_ROOT no modo standalone"
+        script_content.contains("crates/mandu-mobile")
+            && script_content.contains("REPO_ROOT=\"$CRATE_DIR\""),
+        "Script deve resolver a raiz do workspace no monorepo e cair para o crate no standalone"
     );
 }
 
 #[test]
-#[ignore = "reunificacao mandu#72: CI do mobile vira job por caminho no monorepo; workflow proprio do repo separado foi descartado"]
 fn test_forgejo_workflow_container_credentials() {
+    // Monorepo (mandu#72/#76): o CI do mobile e o workflow por caminho
+    // na raiz do workspace, dois niveis acima do crate.
     let root = repo_root();
-    let ci_path = root.join(".forgejo/workflows/ci.yml");
-    let ci_content = fs::read_to_string(&ci_path).expect("ler ci.yml");
+    let ci_path = root.join("../../.forgejo/workflows/crate-mandu-mobile.yml");
+    let ci_content = fs::read_to_string(&ci_path).expect("ler crate-mandu-mobile.yml");
 
     assert!(
-        ci_content.contains("credentials:"),
-        "ci.yml deve conter bloco credentials sob container"
+        ci_content.contains("crates/mandu-mobile/**"),
+        "workflow deve filtrar por caminho do crate"
     );
     assert!(
         ci_content.contains("secrets.GAMBI_2LP_IN_TOKEN"),
-        "ci.yml deve usar GAMBI_2LP_IN_TOKEN para autenticar contêineres"
+        "workflow deve usar GAMBI_2LP_IN_TOKEN para autenticar o registro"
     );
 }
 
