@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0.0",
+  "slug": "mandu-web",
+  "title": "Mandu Web",
+  "site_type": "app",
+  "tagline": "Interface WebAssembly do leitor autônomo Mandu",
+  "summary": "Cliente WebAssembly em Rust/Dioxus para leitura e gestão de feeds do Mandu no navegador.",
+  "abstract": "O mandu-web compila a interface reativa do Mandu para WebAssembly com suporte a cache local e sincronização com o mandu-server.",
+  "tags": ["mandu", "web", "wasm", "dioxus", "rust"],
+  "icon": "🌐",
+  "theme": { "bg_color": "#1e1e2e", "accent_color": "#f38ba8" }
+}
