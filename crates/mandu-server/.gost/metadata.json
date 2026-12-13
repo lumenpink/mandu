@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0.0",
+  "slug": "mandu-server",
+  "title": "Mandu Server",
+  "site_type": "app",
+  "tagline": "Servidor de sincronização e API autônoma do Mandu",
+  "summary": "Serviço HTTP/WebDAV e motor de coleta de feeds para instâncias autohospedadas do Mandu.",
+  "abstract": "O mandu-server centraliza a coleta periódica, indexação e sincronização de feeds entre clientes Mandu Desktop, Web e Mobile.",
+  "tags": ["mandu", "server", "rust", "rss", "sync"],
+  "icon": "🛰️",
+  "theme": { "bg_color": "#1e1e2e", "accent_color": "#f38ba8" }
+}
