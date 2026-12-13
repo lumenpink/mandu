@@ -6,15 +6,18 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-if [ -d "$REPO_ROOT/crates/mandu-mobile" ]; then
-    CRATE_DIR="$REPO_ROOT/crates/mandu-mobile"
+CRATE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# Monorepo (mandu#72): o crate vive em crates/mandu-mobile e a raiz do
+# workspace, dois niveis acima, guarda VERSION, Cargo.toml e dist/.
+# Fora do monorepo (standalone), a raiz e o proprio crate.
+if [ -f "$CRATE_DIR/../../Cargo.toml" ] && [ -d "$CRATE_DIR/../../crates/mandu-mobile" ]; then
+    REPO_ROOT="$(cd "$CRATE_DIR/../.." && pwd)"
 else
-    CRATE_DIR="$REPO_ROOT"
+    REPO_ROOT="$CRATE_DIR"
 fi
 DIST_DIR="$REPO_ROOT/dist/android"
 FINAL_APK="$DIST_DIR/mandu.apk"
-FASTLANE_DIR="$REPO_ROOT/fastlane/metadata/android/in.twolp.mandu"
+FASTLANE_DIR="$CRATE_DIR/fastlane/metadata/android/in.twolp.mandu"
 
 DO_SYNC_PRATILERA=false
 PRATILERA_TARGET="/home/lumen/src/banca"
@@ -214,7 +217,7 @@ with open(path, 'w') as f:
         # Para garantir a identidade visual em todos os dispositivos, substituimos explicitamente
         # os mipmaps ic_launcher.png e ic_launcher_round.png a partir do assets/icon.png oficial.
         echo "-> Injetando icone oficial nos mipmaps do Android (res/mipmap)..."
-        ICON_SOURCE="$REPO_ROOT/assets/icon.png"
+        ICON_SOURCE="$CRATE_DIR/assets/icon.png"
         if [ ! -f "$ICON_SOURCE" ]; then
             ICON_SOURCE="$FASTLANE_DIR/icon.png"
         fi
