@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0.0",
+  "slug": "mandu-mobile",
+  "title": "Mandu Mobile",
+  "site_type": "app",
+  "tagline": "Cliente móvel Android do leitor autônomo Mandu",
+  "summary": "Aplicativo móvel em Rust/Dioxus do Mandu distribuído via Pratilera.",
+  "abstract": "O mandu-mobile entrega a experiência de leitura offline e sincronização do ecossistema Mandu para dispositivos Android.",
+  "tags": ["mandu", "android", "mobile", "dioxus", "rust"],
+  "icon": "📱",
+  "theme": { "bg_color": "#1e1e2e", "accent_color": "#f38ba8" }
+}
