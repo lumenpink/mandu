@@ -166,8 +166,11 @@ fn test_mutation_packaging_script_handles_both_monorepo_and_standalone() {
     let script_path = root.join("scripts/package-apk.sh");
     let content = fs::read_to_string(&script_path).expect("read script");
 
-    assert!(content.contains("if [ -d \"$REPO_ROOT/crates/mandu-mobile\" ]; then"));
-    assert!(content.contains("CRATE_DIR=\"$REPO_ROOT\""));
+    assert!(content.contains(
+        "if [ -f \"$CRATE_DIR/../../Cargo.toml\" ] && [ -d \"$CRATE_DIR/../../crates/mandu-mobile\" ]; then"
+    ));
+    assert!(content.contains("REPO_ROOT=\"$(cd \"$CRATE_DIR/../..\" && pwd)\""));
+    assert!(content.contains("REPO_ROOT=\"$CRATE_DIR\""));
 }
 
 #[test]
