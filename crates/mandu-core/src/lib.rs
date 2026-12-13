@@ -5,6 +5,7 @@ pub mod autocomplete;
 pub mod config;
 #[cfg(feature = "storage-local")]
 pub mod db;
+pub mod editor_lists;
 pub mod joaju_ffi;
 pub mod linter;
 #[cfg(feature = "storage-mocambo")]

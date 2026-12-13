@@ -1,4 +1,9 @@
-//! Parser e reordenador inteligente de listas Markdown para o editor móvel do Mandu.
+//! Regra de listas Markdown compartilhada pelas interfaces (mandu#70).
+//!
+//! Parser de prefixo, renumeração e continuidade inteligente viviam
+//! duplicados na TUI (`editor.rs`) e no mobile (`editor_lists.rs`).
+//! A regra é de texto, não de tela: mora no core, testável sem UI, e
+//! TUI e mobile consomem daqui.
 
 /// Categoria de lista detectada no texto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,15 +62,14 @@ pub fn parse_list_prefix(line: &str) -> Option<ListPrefixInfo> {
         .chars()
         .take_while(char::is_ascii_digit)
         .count();
-    if digits_len > 0
-        && after_indent[digits_len..].starts_with(". ")
-        && let Ok(num) = after_indent[..digits_len].parse::<usize>()
-    {
-        return Some(ListPrefixInfo {
-            indent,
-            kind: ListKind::Ordered(num),
-            marker_len: indent_len + digits_len + 2,
-        });
+    if digits_len > 0 && after_indent[digits_len..].starts_with(". ") {
+        if let Ok(num) = after_indent[..digits_len].parse::<usize>() {
+            return Some(ListPrefixInfo {
+                indent,
+                kind: ListKind::Ordered(num),
+                marker_len: indent_len + digits_len + 2,
+            });
+        }
     }
 
     None
@@ -79,14 +83,13 @@ pub fn renumber_ordered_list(
     mut next_seq: usize,
 ) {
     for line in lines.iter_mut().skip(start_row) {
-        if let Some(info) = parse_list_prefix(line)
-            && info.indent == expected_indent
-            && let ListKind::Ordered(_) = info.kind
-        {
-            let content = &line[info.marker_len..];
-            *line = format!("{}{next_seq}. {content}", info.indent);
-            next_seq += 1;
-            continue;
+        if let Some(info) = parse_list_prefix(line) {
+            if info.indent == expected_indent && matches!(info.kind, ListKind::Ordered(_)) {
+                let content = &line[info.marker_len..];
+                *line = format!("{}{next_seq}. {content}", info.indent);
+                next_seq += 1;
+                continue;
+            }
         }
         break;
     }
@@ -98,38 +101,38 @@ pub fn reorder_all_ordered_lists(text: &str) -> String {
     let mut lines: Vec<String> = text.split('\n').map(ToString::to_string).collect();
 
     for i in 0..lines.len() {
-        if let Some(info) = parse_list_prefix(&lines[i])
-            && let ListKind::Ordered(_) = info.kind
-        {
-            let mut prev_num = None;
-            for prev_line in lines[..i].iter().rev() {
-                let trimmed = prev_line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if let Some(prev_info) = parse_list_prefix(prev_line) {
-                    if prev_info.indent == info.indent {
-                        if let ListKind::Ordered(num) = prev_info.kind {
-                            prev_num = Some(num);
+        if let Some(info) = parse_list_prefix(&lines[i]) {
+            if let ListKind::Ordered(_) = info.kind {
+                let mut prev_num = None;
+                for prev_line in lines[..i].iter().rev() {
+                    let trimmed = prev_line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Some(prev_info) = parse_list_prefix(prev_line) {
+                        if prev_info.indent == info.indent {
+                            if let ListKind::Ordered(num) = prev_info.kind {
+                                prev_num = Some(num);
+                            }
+                            break;
+                        } else if prev_info.indent.len() < info.indent.len() {
+                            break;
                         }
-                        break;
-                    } else if prev_info.indent.len() < info.indent.len() {
-                        break;
-                    }
-                } else {
-                    let line_indent_len = prev_line
-                        .chars()
-                        .take_while(|c| *c == ' ' || *c == '\t')
-                        .count();
-                    if line_indent_len <= info.indent.len() {
-                        break;
+                    } else {
+                        let line_indent_len = prev_line
+                            .chars()
+                            .take_while(|c| *c == ' ' || *c == '\t')
+                            .count();
+                        if line_indent_len <= info.indent.len() {
+                            break;
+                        }
                     }
                 }
-            }
 
-            let next_seq = prev_num.map(|n| n + 1).unwrap_or(1);
-            let content = &lines[i][info.marker_len..];
-            lines[i] = format!("{}{next_seq}. {content}", info.indent);
+                let next_seq = prev_num.map(|n| n + 1).unwrap_or(1);
+                let content = &lines[i][info.marker_len..];
+                lines[i] = format!("{}{next_seq}. {content}", info.indent);
+            }
         }
     }
 
@@ -233,4 +236,87 @@ pub fn process_smart_list_input(old_text: &str, new_text: &str) -> String {
     }
 
     new_text.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_ordenada_com_indentacao() {
+        let info = parse_list_prefix("  42. Item quarenta e dois").expect("deve detectar lista");
+        assert_eq!(info.indent, "  ");
+        assert_eq!(info.kind, ListKind::Ordered(42));
+    }
+
+    #[test]
+    fn parse_checklist_e_bullets() {
+        assert_eq!(
+            parse_list_prefix("- [x] Feito").expect("checklist x").kind,
+            ListKind::Checklist('-')
+        );
+        assert_eq!(
+            parse_list_prefix("* [X] Feito").expect("checklist X").kind,
+            ListKind::Checklist('*')
+        );
+        assert_eq!(
+            parse_list_prefix("+ item").expect("bullet +").kind,
+            ListKind::Unordered('+')
+        );
+        assert_eq!(
+            parse_list_prefix("- [ ] Aberto")
+                .expect("checklist aberta")
+                .kind,
+            ListKind::Checklist('-')
+        );
+    }
+
+    #[test]
+    fn parse_rejeita_nao_lista() {
+        assert!(parse_list_prefix("123 texto sem ponto").is_none());
+        assert!(parse_list_prefix("1.sem espaco").is_none());
+        assert!(parse_list_prefix("texto comum").is_none());
+        assert!(parse_list_prefix("").is_none());
+    }
+
+    #[test]
+    fn renumber_contiguo_mesma_indentacao() {
+        let mut lines: Vec<String> = ["1. a", "5. b", "9. c", "texto", "7. d"]
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        renumber_ordered_list(&mut lines, 1, "", 2);
+        assert_eq!(lines, ["1. a", "2. b", "3. c", "texto", "7. d"]);
+    }
+
+    #[test]
+    fn reorder_todas_as_listas() {
+        let text = "3. a\n7. b\n\ntexto\n9. c\n9. d";
+        assert_eq!(
+            reorder_all_ordered_lists(text),
+            "1. a\n2. b\n\ntexto\n1. c\n2. d"
+        );
+    }
+
+    #[test]
+    fn continue_smart_list_casos() {
+        assert_eq!(continue_smart_list("1. a"), "1. a\n2. ");
+        assert_eq!(continue_smart_list("- a"), "- a\n- ");
+        assert_eq!(continue_smart_list("- [x] a"), "- [x] a\n- [ ] ");
+        assert_eq!(continue_smart_list("- "), "");
+        assert_eq!(continue_smart_list("texto"), "texto\n");
+    }
+
+    #[test]
+    fn process_enter_continua_e_renumera() {
+        assert_eq!(
+            process_smart_list_input("1. a\n2. b", "1. a\n\n2. b"),
+            "1. a\n2. \n3. b"
+        );
+    }
+
+    #[test]
+    fn process_enter_em_item_vazio_cancela() {
+        assert_eq!(process_smart_list_input("- a\n- ", "- a\n- \n"), "- a\n\n");
+    }
 }

@@ -1,7 +1,7 @@
 pub mod app;
 pub mod assets;
 pub mod components;
-pub mod editor_lists;
+pub use mandu_core::editor_lists;
 pub mod provider;
 pub mod state;
 
