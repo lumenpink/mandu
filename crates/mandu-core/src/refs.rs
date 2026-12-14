@@ -672,3 +672,72 @@ pub fn extract_reference_from_note_with_custom_dirs(
         .find_map(|dir| extract_reference_from_note_with_custom_dir(note, Some(dir)))
         .or_else(|| extract_reference_from_note_with_custom_dir(note, None))
 }
+
+// ---------------------------------------------------------------------------
+// Referências sobre a casca (#67): coleta por Storage, sem vault local
+// ---------------------------------------------------------------------------
+
+/// Coleta as notas `.md` sob os diretórios de referências lendo pelo
+/// storage da casca — é assim que a base que vive no Mocambo (WebDAV)
+/// alimenta o mesmo índice do vault local, sem quebrar quem só tem
+/// vault. Recursivo (subpastas livres, contrato 3.1), profundidade
+/// máxima de 8 níveis. Devolve as notas e os erros por caminho:
+/// diretório ilegível ou arquivo que falhou é reportado, nunca
+/// descartado em silêncio, e não derruba o restante da coleta.
+pub fn load_reference_notes_from_storage<S: crate::shell::Storage>(
+    storage: &S,
+    dirs: &[String],
+) -> (Vec<Note>, Vec<String>) {
+    let mut notes = Vec::new();
+    let mut errors = Vec::new();
+    for dir in dirs {
+        let root = std::path::PathBuf::from(dir.trim_matches('/'));
+        collect_from_storage_dir(storage, &root, 0, &mut notes, &mut errors);
+    }
+    (notes, errors)
+}
+
+fn collect_from_storage_dir<S: crate::shell::Storage>(
+    storage: &S,
+    dir: &std::path::Path,
+    depth: usize,
+    notes: &mut Vec<Note>,
+    errors: &mut Vec<String>,
+) {
+    let entries = match storage.list(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            errors.push(format!("{}: {error}", dir.display()));
+            return;
+        }
+    };
+    for entry in entries {
+        if entry.is_dir {
+            if depth < 8 {
+                collect_from_storage_dir(storage, &entry.path, depth + 1, notes, errors);
+            }
+            continue;
+        }
+        let is_md = entry
+            .path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        if !is_md {
+            continue;
+        }
+        match storage.read(&entry.path) {
+            Ok(bytes) => match String::from_utf8(bytes) {
+                Ok(content) => notes.push(crate::vault::Vault::parse_note_content(
+                    &entry.path,
+                    &content,
+                )),
+                Err(_) => errors.push(format!(
+                    "{}: conteúdo não é UTF-8 válido",
+                    entry.path.display()
+                )),
+            },
+            Err(error) => errors.push(format!("{}: {error}", entry.path.display())),
+        }
+    }
+}

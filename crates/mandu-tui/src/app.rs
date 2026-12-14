@@ -118,6 +118,7 @@ impl TuiApp<'_> {
 
         let mut full_references = Vec::new();
         let mut reference_diagnostics = Vec::new();
+        let mut shell_refs_note: Option<String> = None;
         if let Some(ref v_path) = vault_path {
             if v_path.is_dir() {
                 let vault = Vault::new(v_path);
@@ -142,6 +143,60 @@ impl TuiApp<'_> {
                             }
                         }
                     }
+
+                    // Referências sobre a casca (#67): com Mocambo
+                    // configurado, as notas de referência do storage
+                    // entram no mesmo índice. Sem Mocambo — ou com ele
+                    // inacessível — o vault local segue sozinho e o
+                    // motivo aparece na barra de status.
+                    #[cfg(feature = "storage-mocambo")]
+                    {
+                        let mocambo_configured = cfg.mocambo.url.is_some()
+                            || std::env::var_os("MANDU_MOCAMBO_URL").is_some();
+                        if mocambo_configured {
+                            match mandu_core::mocambo::MocamboStorage::from_config(&cfg) {
+                                Ok(storage) => {
+                                    let dirs = if custom_refs_dirs.is_empty() {
+                                        vec!["refs".to_string()]
+                                    } else {
+                                        custom_refs_dirs.clone()
+                                    };
+                                    let (shell_notes, errors) =
+                                        mandu_core::refs::load_reference_notes_from_storage(
+                                            &storage, &dirs,
+                                        );
+                                    if !errors.is_empty() {
+                                        shell_refs_note = Some(format!(
+                                            "Mocambo: {} erro(s) ao coletar referências ({})",
+                                            errors.len(),
+                                            errors[0]
+                                        ));
+                                    }
+                                    let shell_index =
+                                        mandu_core::refs::ReferenceIndex::from_notes(&shell_notes);
+                                    for r in shell_index.references {
+                                        if !full_references.iter().any(|x| x.citekey == r.citekey) {
+                                            full_references.push(r);
+                                        }
+                                    }
+                                    reference_diagnostics.extend(shell_index.diagnostics);
+                                    if let Some(ref d) = db {
+                                        for note in &shell_notes {
+                                            if let Some(r) = mandu_core::refs::extract_reference_from_note_with_custom_dirs(
+                                                note,
+                                                &custom_refs_dirs,
+                                            ) {
+                                                let _ = d.index_reference(&r);
+                                            }
+                                        }
+                                    }
+                                }
+                                Err(error) => {
+                                    shell_refs_note = Some(format!("Mocambo inacessível: {error}"));
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -150,7 +205,7 @@ impl TuiApp<'_> {
         shell.register_editor(MARKDOWN_EDITOR_DESCRIPTOR);
         shell.register_editor(PLANILHA_EDITOR_DESCRIPTOR);
         let mut session = None;
-        let mut status_message = None;
+        let mut status_message = shell_refs_note;
         let mut planilha = None;
 
         if let Some(ref path) = file_path {

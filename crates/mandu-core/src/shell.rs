@@ -68,11 +68,28 @@ pub struct Document {
     pub bytes: Vec<u8>,
 }
 
+/// Um item da listagem de um diretório do storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListEntry {
+    pub path: PathBuf,
+    pub is_dir: bool,
+}
+
 /// Armazenamento atrás da casca: local, em memória (testes) e Mocambo via
 /// WebDAV (#57, feature `storage-mocambo`).
 pub trait Storage {
     /// Lê os bytes do destino. `NotFound` significa "não existe".
     fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
+    /// Lista os filhos diretos de um diretório (arquivos e
+    /// subdiretórios), para coleta sobre a casca (#67). A implementação
+    /// padrão devolve `Unsupported`: storage que não sabe listar falha
+    /// alto, nunca em silêncio.
+    fn list(&self, _dir: &Path) -> io::Result<Vec<ListEntry>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "este storage não sabe listar diretórios",
+        ))
+    }
     /// Grava os bytes no destino, substituindo o conteúdo anterior.
     ///
     /// Storage com escrita condicional (Mocambo/ETag) devolve
@@ -93,6 +110,20 @@ pub struct LocalStorage;
 impl Storage for LocalStorage {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         std::fs::read(path)
+    }
+
+    fn list(&self, dir: &Path) -> io::Result<Vec<ListEntry>> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            entries.push(ListEntry {
+                path: entry.path(),
+                is_dir,
+            });
+        }
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(entries)
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -119,6 +150,50 @@ impl MemoryStorage {
 }
 
 impl Storage for MemoryStorage {
+    fn list(&self, dir: &Path) -> io::Result<Vec<ListEntry>> {
+        let prefix = {
+            let d = dir.to_string_lossy().trim_end_matches('/').to_string();
+            if d.is_empty() || d == "." {
+                String::new()
+            } else {
+                format!("{d}/")
+            }
+        };
+        let mut entries: Vec<ListEntry> = Vec::new();
+        for key in self.files.borrow().keys() {
+            let key_str = key.to_string_lossy();
+            let Some(rest) = key_str.strip_prefix(&prefix) else {
+                continue;
+            };
+            if rest.is_empty() {
+                continue;
+            }
+            let (first, is_dir) = match rest.split_once('/') {
+                Some((head, _)) => (head.to_string(), true),
+                None => (rest.to_string(), false),
+            };
+            let path = if prefix.is_empty() {
+                PathBuf::from(&first)
+            } else {
+                PathBuf::from(format!("{prefix}{first}"))
+            };
+            let entry = ListEntry { path, is_dir };
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        if entries.is_empty() && !prefix.is_empty() {
+            // Memória não representa diretório vazio: prefixo sem nenhum
+            // arquivo é ausência, como no disco.
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("diretório não encontrado: {}", dir.display()),
+            ));
+        }
+        Ok(entries)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.files.borrow().get(path).cloned().ok_or_else(|| {
             io::Error::new(
