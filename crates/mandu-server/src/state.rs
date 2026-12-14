@@ -12,16 +12,16 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: ServerConfig) -> Self {
         let cfg = mandu_core::config::ManduConfig::load_hierarchical(Some(&config.vault_path));
-        let custom_refs_dir = cfg.references.dir.as_deref();
+        let custom_refs_dirs = cfg.references.dir.clone();
 
         let db = ManduDb::open_in_memory().expect("falha ao inicializar ManduDb in-memory");
         let vault = Vault::new(&config.vault_path);
         if let Ok(notes) = vault.scan() {
             let _ = db.index_notes_batch(&notes);
             for note in &notes {
-                if let Some(r) = mandu_core::refs::extract_reference_from_note_with_custom_dir(
+                if let Some(r) = mandu_core::refs::extract_reference_from_note_with_custom_dirs(
                     note,
-                    custom_refs_dir,
+                    &custom_refs_dirs,
                 ) {
                     let _ = db.index_reference(&r);
                 }

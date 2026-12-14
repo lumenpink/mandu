@@ -71,7 +71,7 @@ impl ManduApp {
         let db = ManduDb::open_in_memory().ok();
 
         let cfg = mandu_core::config::ManduConfig::load_hierarchical(vault_path.as_deref());
-        let custom_refs_dir = cfg.references.dir.as_deref();
+        let custom_refs_dirs = cfg.references.dir.clone();
 
         if let Some(ref v_path) = vault_path {
             if v_path.is_dir() {
@@ -85,9 +85,9 @@ impl ManduApp {
                         if let Some(ref d) = db {
                             let _ = d.index_note(note);
                             if let Some(r) =
-                                mandu_core::refs::extract_reference_from_note_with_custom_dir(
+                                mandu_core::refs::extract_reference_from_note_with_custom_dirs(
                                     note,
-                                    custom_refs_dir,
+                                    &custom_refs_dirs,
                                 )
                             {
                                 let _ = d.index_reference(&r);

@@ -486,6 +486,13 @@ fn render_citation_modal(app: &TuiApp, frame: &mut Frame) {
         " [ 📚 Inserir Citação (Ctrl+R) | Todas as referências ] ".to_string()
     };
 
+    let step_label = match app.citation.picker.as_ref().map(|p| p.step) {
+        Some(mandu_core::citations::PickerStep::ExcerptPage) => " — passo 2/3: página ou extrato",
+        Some(mandu_core::citations::PickerStep::Mode) => " — passo 3/3: modo de inserção",
+        _ => " — passo 1/3: referência",
+    };
+    let title = format!("{title}{step_label} ");
+
     let modal_block = Block::default()
         .borders(Borders::ALL)
         .title(title)
@@ -515,58 +522,189 @@ fn render_citation_modal(app: &TuiApp, frame: &mut Frame) {
     ]);
     frame.render_widget(Paragraph::new(query_line), modal_chunks[0]);
 
-    // Lista de resultados
-    let mut lines = Vec::new();
-    if app.citation.results.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "  Nenhuma referência encontrada.",
-            Style::default().fg(Color::DarkGray),
-        )));
-    } else {
-        for (i, item) in app.citation.results.iter().enumerate().take(12) {
-            let is_selected = i == app.citation.selected_index;
-            let line_style = if is_selected {
-                Style::default()
-                    .bg(Color::Rgb(50, 50, 70))
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::White)
-            };
-
-            let prefix = if is_selected { "▶ " } else { "  " };
-            let mut spans = vec![
-                Span::styled(prefix, line_style),
-                Span::styled(format!("@{} ", item.citekey), line_style),
-                Span::styled(
-                    format!("— {} ", item.title),
-                    Style::default().fg(Color::White),
+    // Corpo por passo do picker (#83)
+    let step = app.citation.picker.as_ref().map(|p| p.step);
+    let mut lines: Vec<Line> = Vec::new();
+    let footer_text: &str;
+    match step {
+        Some(mandu_core::citations::PickerStep::ExcerptPage) => {
+            footer_text = " ↑/↓ Escolher  |  Enter Avançar  |  Shift+Enter Direto  |  Tab Campo de página  |  Ctrl+P Remove/restaura página  |  Esc Voltar";
+            let picker = app.citation.picker.as_ref().expect("picker");
+            match picker.current_reference() {
+                Some(reference) => {
+                    lines.push(Line::from(Span::styled(
+                        format!("  @{} — {}", reference.citekey, reference.title),
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD),
+                    )));
+                    if reference.excerpts.is_empty() {
+                        lines.push(Line::from(Span::styled(
+                            "  (esta referência não tem extratos)",
+                            Style::default().fg(Color::DarkGray),
+                        )));
+                    }
+                    for (idx, excerpt) in reference.excerpts.iter().enumerate() {
+                        let is_selected = idx == app.citation.excerpt_selected;
+                        let style = if is_selected {
+                            Style::default()
+                                .bg(Color::Rgb(50, 50, 70))
+                                .fg(Color::Yellow)
+                                .add_modifier(Modifier::BOLD)
+                        } else {
+                            Style::default().fg(Color::White)
+                        };
+                        let prefix = if is_selected { "▶ " } else { "  " };
+                        let page = excerpt
+                            .page_label
+                            .as_deref()
+                            .map(|p| format!("p. {p}"))
+                            .unwrap_or_else(|| "sem página".to_string());
+                        let inicio: String = excerpt.text.chars().take(48).collect();
+                        lines.push(Line::from(Span::styled(
+                            format!("{prefix}[{page}] {inicio}…"),
+                            style,
+                        )));
+                    }
+                    let sem_idx = reference.excerpts.len();
+                    let is_selected = sem_idx == app.citation.excerpt_selected;
+                    let style = if is_selected {
+                        Style::default()
+                            .bg(Color::Rgb(50, 50, 70))
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(Color::White)
+                    };
+                    let prefix = if is_selected { "▶ " } else { "  " };
+                    lines.push(Line::from(Span::styled(
+                        format!("{prefix}(sem extrato)"),
+                        style,
+                    )));
+                    let page_display = if picker.page_removed {
+                        "(removida — page=none)".to_string()
+                    } else if app.citation.page_focus {
+                        format!("{}_", picker.page.clone().unwrap_or_default())
+                    } else {
+                        picker.page.clone().unwrap_or_else(|| "—".to_string())
+                    };
+                    lines.push(Line::from(""));
+                    lines.push(Line::from(vec![
+                        Span::styled("  Página: ", Style::default().fg(Color::Cyan)),
+                        Span::raw(page_display),
+                    ]));
+                }
+                None => {
+                    lines.push(Line::from(Span::styled(
+                        "  Nenhuma referência escolhida.",
+                        Style::default().fg(Color::DarkGray),
+                    )));
+                }
+            }
+        }
+        Some(mandu_core::citations::PickerStep::Mode) => {
+            footer_text = " ↑/↓ Modo  |  Enter Inserir  |  Shift+Enter Direto  |  Tab Narrativa/parentética  |  Ctrl+P Página  |  Esc Voltar";
+            let picker = app.citation.picker.as_ref().expect("picker");
+            let has_excerpt = picker.current_excerpt().is_some();
+            let modes = [
+                (
+                    mandu_core::citations::PickerMode::Simple,
+                    "Referência simples",
+                ),
+                (
+                    mandu_core::citations::PickerMode::ExcerptReference,
+                    "Só referência do extrato",
+                ),
+                (
+                    mandu_core::citations::PickerMode::Direct,
+                    "Citação direta completa (texto do extrato)",
                 ),
             ];
-
-            if let Some(ref authors) = item.authors_json {
-                let yr = item.year.map(|y| format!(" ({y})")).unwrap_or_default();
-                spans.push(Span::styled(
-                    format!("({authors}{yr}) "),
+            for (mode, label) in modes {
+                if mode != mandu_core::citations::PickerMode::Simple && !has_excerpt {
+                    continue;
+                }
+                let is_selected = picker.mode == mode;
+                let style = if is_selected {
+                    Style::default()
+                        .bg(Color::Rgb(50, 50, 70))
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                let prefix = if is_selected { "▶ " } else { "  " };
+                lines.push(Line::from(Span::styled(format!("{prefix}{label}"), style)));
+            }
+            lines.push(Line::from(""));
+            lines.push(Line::from(vec![
+                Span::styled("  Forma: ", Style::default().fg(Color::Cyan)),
+                Span::raw(if picker.narrative {
+                    "narrativa"
+                } else {
+                    "parentética"
+                }),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled("  Inserir: ", Style::default().fg(Color::Cyan)),
+                Span::raw(picker.build_syntax()),
+            ]));
+        }
+        _ => {
+            footer_text =
+                " ↑/↓ Navegar  |  Enter Avançar  |  Tab Alternar Coleções  |  Esc Cancelar";
+            if app.citation.results.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  Nenhuma referência encontrada.",
                     Style::default().fg(Color::DarkGray),
-                ));
-            }
+                )));
+            } else {
+                for (i, item) in app.citation.results.iter().enumerate().take(12) {
+                    let is_selected = i == app.citation.selected_index;
+                    let line_style = if is_selected {
+                        Style::default()
+                            .bg(Color::Rgb(50, 50, 70))
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(Color::White)
+                    };
 
-            if !item.collections.is_empty() {
-                spans.push(Span::styled(
-                    format!("[{}]", item.collections.join(", ")),
-                    Style::default().fg(Color::Cyan),
-                ));
-            }
+                    let prefix = if is_selected { "▶ " } else { "  " };
+                    let mut spans = vec![
+                        Span::styled(prefix, line_style),
+                        Span::styled(format!("@{} ", item.citekey), line_style),
+                        Span::styled(
+                            format!("— {} ", item.title),
+                            Style::default().fg(Color::White),
+                        ),
+                    ];
 
-            lines.push(Line::from(spans));
+                    if let Some(ref authors) = item.authors_json {
+                        let yr = item.year.map(|y| format!(" ({y})")).unwrap_or_default();
+                        spans.push(Span::styled(
+                            format!("({authors}{yr}) "),
+                            Style::default().fg(Color::DarkGray),
+                        ));
+                    }
+
+                    if !item.collections.is_empty() {
+                        spans.push(Span::styled(
+                            format!("[{}]", item.collections.join(", ")),
+                            Style::default().fg(Color::Cyan),
+                        ));
+                    }
+
+                    lines.push(Line::from(spans));
+                }
+            }
         }
     }
     frame.render_widget(Paragraph::new(lines), modal_chunks[1]);
 
     // Rodapé de instruções
     let footer = Line::from(vec![Span::styled(
-        " ↑/↓ Navegar  |  Enter Inserir @citekey  |  Tab Alternar Coleções  |  Esc Cancelar",
+        footer_text,
         Style::default().fg(Color::DarkGray),
     )]);
     frame.render_widget(Paragraph::new(footer), modal_chunks[2]);

@@ -91,12 +91,20 @@ Redigindo o capítulo:
     );
     assert_eq!(app.citation.results.len(), 1);
 
-    // 5. Pressionar Enter para inserir no cursor do editor
+    // 5. Picker em três passos (#83): Enter avança referência → extrato
+    // → modo, e o último Enter insere a sintaxe da seção 6 no cursor.
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(!app.is_citation_open, "Enter deve fechar o modal");
+    assert!(app.is_citation_open, "Enter no passo 1 avança, não fecha");
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(app.is_citation_open, "Enter no passo 2 avança, não fecha");
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(
+        !app.is_citation_open,
+        "Enter no passo 3 insere e fecha o modal"
+    );
     assert!(app.is_dirty, "Buffer deve estar marcado como modificado");
     assert!(
-        app.editor.get_text().contains("@silva2024"),
+        app.editor.get_text().contains("[@silva2024]"),
         "Buffer deve conter a citação inserida: {}",
         app.editor.get_text()
     );
