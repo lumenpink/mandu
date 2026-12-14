@@ -16,6 +16,7 @@ pub mod mocambo;
 pub mod peek;
 pub mod preview;
 pub mod refs;
+pub mod service;
 pub mod shell;
 pub mod updater;
 pub mod vault;

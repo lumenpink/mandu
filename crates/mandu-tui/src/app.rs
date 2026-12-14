@@ -6,8 +6,6 @@ use crate::ui::ViewMode;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mandu_core::config::ManduConfig;
 use mandu_core::db::ManduDb;
-use mandu_core::linter::Linter;
-use mandu_core::refs::FuzzySearcher;
 use mandu_core::shell::{
     DocumentEditor, DocumentMeta, DocumentSession, EditorShell, LocalStorage, SaveOutcome,
     ShellError, Storage,
@@ -118,11 +116,13 @@ impl TuiApp<'_> {
 
         let mut full_references = Vec::new();
         let mut reference_diagnostics = Vec::new();
+        // Só é escrita na coleta Mocambo (#67, feature storage-mocambo).
+        #[allow(unused_mut)]
         let mut shell_refs_note: Option<String> = None;
         if let Some(ref v_path) = vault_path {
             if v_path.is_dir() {
-                let vault = Vault::new(v_path);
-                if let Ok(notes) = vault.scan() {
+                let notes = mandu_core::service::scan_vault(Some(v_path));
+                {
                     let index = mandu_core::refs::ReferenceIndex::from_notes(&notes);
                     full_references = index.references;
                     reference_diagnostics = index.diagnostics;
@@ -131,17 +131,9 @@ impl TuiApp<'_> {
                             path: note.path.clone(),
                             title: note.title.clone(),
                         });
-                        if let Some(ref d) = db {
-                            let _ = d.index_note(note);
-                            if let Some(r) =
-                                mandu_core::refs::extract_reference_from_note_with_custom_dirs(
-                                    note,
-                                    &custom_refs_dirs,
-                                )
-                            {
-                                let _ = d.index_reference(&r);
-                            }
-                        }
+                    }
+                    if let Some(ref d) = db {
+                        mandu_core::service::index_notes(d, &notes, &custom_refs_dirs);
                     }
 
                     // Referências sobre a casca (#67): com Mocambo
@@ -399,7 +391,7 @@ impl TuiApp<'_> {
         // Mandu e ficam entre o editor e a casca, como antes.
         let content = String::from_utf8_lossy(&self.editor.content_bytes()).into_owned();
         let timestamp = chrono::Utc::now().to_rfc3339();
-        let formatted = Linter::apply_save_hooks(&content, &timestamp);
+        let formatted = mandu_core::service::prepare_note_save(&content, &timestamp);
 
         let target = explicit_target
             .clone()
@@ -432,11 +424,9 @@ impl TuiApp<'_> {
 
         match result {
             Ok(outcome @ SaveOutcome::Saved { .. }) => {
-                let note = Vault::parse_note_content(&target, &formatted);
+                let note =
+                    mandu_core::service::reindex_saved_note(self.db.as_ref(), &target, &formatted);
                 self.word_count = note.word_count;
-                if let Some(ref db) = self.db {
-                    let _ = db.index_note(&note);
-                }
                 self.current_file = Some(target);
                 self.is_dirty = false;
                 self.status_message = Some("Nota salva com sucesso".to_string());
@@ -530,7 +520,7 @@ impl TuiApp<'_> {
 
     pub fn export_pdf(&mut self) {
         if let Some(ref path) = self.current_file {
-            match mandu_core::preview::PreviewEngine::export_note_to_pdf(path, None) {
+            match mandu_core::service::export_note_pdf(path) {
                 Ok(pdf_path) => {
                     let name = pdf_path.file_name().unwrap_or_default().to_string_lossy();
                     self.status_message = Some(format!("Documento exportado via Joaju: {name}"));
@@ -589,14 +579,15 @@ impl TuiApp<'_> {
         if let Some(ref db) = self.db {
             let cursor_line = self.editor.textarea.cursor().0;
             let lines = self.editor.textarea.lines();
-            let target = lines
-                .get(cursor_line)
-                .and_then(|l| mandu_core::peek::extract_peek_target(l))
-                .or_else(|| mandu_core::peek::extract_peek_target(&self.editor.get_text()));
+            let target = mandu_core::service::target_under_cursor(
+                &lines,
+                cursor_line,
+                &self.editor.get_text(),
+            );
 
             if let Some(t) = target {
                 if let Some(path) =
-                    mandu_core::peek::resolve_target_path(db, &t, self.vault_path.as_deref())
+                    mandu_core::service::resolve_link(db, &t, self.vault_path.as_deref())
                 {
                     self.open_note(path);
                     self.status_message = Some(format!("Abrindo: {t}"));
@@ -614,14 +605,15 @@ impl TuiApp<'_> {
         if let Some(ref db) = self.db {
             let cursor_line = self.editor.textarea.cursor().0;
             let lines = self.editor.textarea.lines();
-            let target = lines
-                .get(cursor_line)
-                .and_then(|l| mandu_core::peek::extract_peek_target(l))
-                .or_else(|| mandu_core::peek::extract_peek_target(&self.editor.get_text()));
+            let target = mandu_core::service::target_under_cursor(
+                &lines,
+                cursor_line,
+                &self.editor.get_text(),
+            );
 
             if let Some(t) = target {
                 if let Some(content) =
-                    mandu_core::peek::peek_target(db, &t, self.vault_path.as_deref())
+                    mandu_core::service::peek_link(db, &t, self.vault_path.as_deref())
                 {
                     self.peek_content = Some(content);
                     self.is_peek_open = true;
@@ -635,26 +627,16 @@ impl TuiApp<'_> {
     }
 
     pub fn update_search_results(&mut self) {
-        if self.search.query.is_empty() {
-            self.search.results = self.search.all_items.clone();
-        } else {
-            let candidate_strings: Vec<String> = self
-                .search
-                .all_items
-                .iter()
-                .map(|item| format!("{} | {}", item.title, item.path.display()))
-                .collect();
-
-            let matched = FuzzySearcher::match_candidates(&self.search.query, &candidate_strings);
-
-            let mut sorted = Vec::new();
-            for m in matched {
-                if let Some(idx) = candidate_strings.iter().position(|c| c == &m) {
-                    sorted.push(self.search.all_items[idx].clone());
-                }
-            }
-            self.search.results = sorted;
-        }
+        let items: Vec<(PathBuf, String)> = self
+            .search
+            .all_items
+            .iter()
+            .map(|item| (item.path.clone(), item.title.clone()))
+            .collect();
+        self.search.results = mandu_core::service::filter_search_items(&items, &self.search.query)
+            .into_iter()
+            .map(|(path, title)| SearchItem { path, title })
+            .collect();
         self.search.selected_index = 0;
     }
 
@@ -973,45 +955,12 @@ impl TuiApp<'_> {
     }
 
     fn update_citation_results_legacy(&mut self) {
-        let base_refs: Vec<mandu_core::refs::ReferenceMd> = if self.citation.filter_by_collections {
-            if let Some(ref allowed) = self.citation.allowed_collections {
-                self.citation
-                    .all_references
-                    .iter()
-                    .filter(|r| r.collections.iter().any(|c| allowed.contains(c)))
-                    .cloned()
-                    .collect()
-            } else {
-                self.citation.all_references.clone()
-            }
-        } else {
-            self.citation.all_references.clone()
-        };
-
-        if self.citation.query.is_empty() {
-            self.citation.results = base_refs;
-        } else {
-            let clean_query = self.citation.query.trim_start_matches('@').trim();
-            let candidates: Vec<String> = base_refs
-                .iter()
-                .map(|r| format!("{} {}", r.citekey, r.title))
-                .collect();
-            let matches = FuzzySearcher::match_candidates(clean_query, &candidates);
-            let mut res = Vec::new();
-            let mut used = std::collections::HashSet::new();
-            for m in matches {
-                if let Some((idx, r)) = base_refs
-                    .iter()
-                    .enumerate()
-                    .find(|(i, r)| !used.contains(i) && format!("{} {}", r.citekey, r.title) == m)
-                {
-                    used.insert(idx);
-                    res.push(r.clone());
-                }
-            }
-            self.citation.results = res;
-        }
-
+        self.citation.results = mandu_core::service::filter_citation_references(
+            &self.citation.all_references,
+            &self.citation.query,
+            self.citation.allowed_collections.as_deref(),
+            self.citation.filter_by_collections,
+        );
         if self.citation.selected_index >= self.citation.results.len() {
             self.citation.selected_index = 0;
         }
@@ -1230,7 +1179,7 @@ impl TuiApp<'_> {
                         self.is_peek_open = false;
                         self.peek_content = None;
                         if let Some(ref db) = self.db {
-                            if let Some(path) = mandu_core::peek::resolve_target_path(
+                            if let Some(path) = mandu_core::service::resolve_link(
                                 db,
                                 &target,
                                 self.vault_path.as_deref(),
