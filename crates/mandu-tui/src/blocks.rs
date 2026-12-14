@@ -6,6 +6,10 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+/// Tradução de símbolos matemáticos: parsing do core (#69), reexportada
+/// para manter a API pública deste módulo.
+pub use mandu_core::blocks::format_math_symbols;
+
 /// Trunca uma string garantindo que sua largura visual não ultrapasse `max_width`.
 /// Se truncada, adiciona `…` (largura 1).
 #[must_use]
@@ -233,36 +237,16 @@ pub fn render_table_block(raw_body: &str, width: usize) -> Vec<Line<'static>> {
     let border_style = Style::default().fg(Color::Green);
     let mut lines = Vec::new();
 
-    let table_lines: Vec<&str> = raw_body
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with("%%"))
-        .collect();
+    // Parsing (linhas, diretivas %%, quebra CSV/TSV/pipe) é do core (#69);
+    // aqui só se pinta a estrutura devolvida.
+    let table = mandu_core::blocks::parse_table(raw_body);
 
-    if table_lines.is_empty() {
+    if table.rows.is_empty() {
         return render_code_box("tabela", "(tabela vazia)", width);
     }
 
-    // Processa cabeçalho e linhas tabulares
-    let rows: Vec<Vec<&str>> = table_lines
-        .iter()
-        .map(|l| {
-            if l.contains('\t') {
-                l.split('\t').map(str::trim).collect()
-            } else if l.contains(',') {
-                l.split(',').map(str::trim).collect()
-            } else if l.contains('|') {
-                l.split('|')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            } else {
-                vec![*l]
-            }
-        })
-        .collect();
-
-    let num_cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let rows = &table.rows;
+    let num_cols = table.columns();
 
     // Borda superior da tabela
     lines.push(build_top_border(
@@ -290,7 +274,7 @@ pub fn render_table_block(raw_body: &str, width: usize) -> Vec<Line<'static>> {
         let mut visual_total = 0;
 
         for col_idx in 0..num_cols {
-            let cell = row.get(col_idx).copied().unwrap_or("");
+            let cell = row.get(col_idx).map_or("", String::as_str);
             let (truncated_cell, cell_w) = truncate_to_width(cell, col_w);
             let pad_len = col_w.saturating_sub(cell_w);
 
@@ -768,159 +752,30 @@ pub fn render_graph_card(raw_body: &str, width: usize) -> Vec<Line<'static>> {
 
 /// Embeleza fórmulas matemáticas para apresentação clara no terminal.
 #[must_use]
-pub fn format_math_symbols(formula: &str) -> String {
-    formula
-        .replace("log_2", "log₂")
-        .replace("log_10", "log₁₀")
-        .replace("sqrt", "√")
-        .replace("alpha", "α")
-        .replace("beta", "β")
-        .replace("gamma", "γ")
-        .replace("delta", "δ")
-        .replace("sigma", "σ")
-        .replace("omega", "ω")
-        .replace("pi", "π")
-        .replace("!=", "≠")
-        .replace("<=", "≤")
-        .replace(">=", "≥")
-        .replace("->", "→")
-        .replace("=>", "⇒")
-        .replace("times", "×")
-}
-
 /// Extrai células e dimensões de uma chamada `#table(...)` do Typst.
 fn parse_typst_table(code: &str, width: usize) -> Option<Vec<Line<'static>>> {
-    if !code.contains("#table(") {
-        return None;
-    }
-
-    // Identificar a quantidade de colunas na assinatura de columns:
-    let cols = if let Some(col_idx) = code.find("columns:") {
-        let rest = code[col_idx + 8..].trim_start();
-        if let Some(open_paren) = rest.find('(') {
-            if let Some(close_paren) = rest[open_paren..].find(')') {
-                let inside = &rest[open_paren + 1..open_paren + close_paren];
-                let count = inside.split(',').filter(|c| !c.trim().is_empty()).count();
-                count.max(1)
-            } else {
-                3
-            }
-        } else {
-            let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            num_str.parse::<usize>().unwrap_or(3).max(1)
-        }
-    } else {
-        3
-    };
-
-    // Extrair células delimitadas por [...]
-    let mut cells = Vec::new();
-    let mut chars = code.char_indices().peekable();
-
-    while let Some((idx, c)) = chars.next() {
-        if c == '[' {
-            let mut depth = 1;
-            let start = idx + 1;
-            let mut end = start;
-            for (sub_idx, sub_c) in chars.by_ref() {
-                if sub_c == '[' {
-                    depth += 1;
-                } else if sub_c == ']' {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = sub_idx;
-                        break;
-                    }
-                }
-            }
-            if end >= start {
-                let cell_raw = &code[start..end];
-                let cell_clean = cell_raw.trim().trim_matches('*').trim_matches('_').trim();
-                cells.push(cell_clean.to_string());
-            }
-        }
-    }
-
-    if cells.is_empty() {
-        return None;
-    }
-
-    let rows: Vec<String> = cells.chunks(cols).map(|chunk| chunk.join("\t")).collect();
-
-    let tsv = rows.join("\n");
-    Some(render_table_block(&tsv, width))
+    let table = mandu_core::blocks::parse_typst_table(code)?;
+    Some(render_table_block(&table.to_tsv(), width))
 }
 
 /// Formata expressões inline do Typst (negrito `*...*`, itálico `_..._`, matemática `$x$`).
 fn parse_typst_inline(text: &str) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    let mut current = String::new();
-    let mut chars = text.chars().peekable();
-
-    while let Some(c) = chars.next() {
-        if c == '$' {
-            if !chars.clone().any(|mc| mc == '$') {
-                current.push('$');
-                continue;
-            }
-            if !current.is_empty() {
-                spans.push(Span::styled(
-                    current.clone(),
-                    Style::default().fg(Color::Gray),
-                ));
-                current.clear();
-            }
-            let mut math_content = String::new();
-            while let Some(&mc) = chars.peek() {
-                chars.next();
-                if mc == '$' {
-                    break;
-                }
-                math_content.push(mc);
-            }
-            let pretty_math = format_math_symbols(&math_content);
-            spans.push(Span::styled(
-                pretty_math,
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD | Modifier::ITALIC),
-            ));
-        } else if c == '*' {
-            if !chars.clone().any(|bc| bc == '*') {
-                current.push('*');
-                continue;
-            }
-            if !current.is_empty() {
-                spans.push(Span::styled(
-                    current.clone(),
-                    Style::default().fg(Color::Gray),
-                ));
-                current.clear();
-            }
-            let mut bold_content = String::new();
-            while let Some(&bc) = chars.peek() {
-                chars.next();
-                if bc == '*' {
-                    break;
-                }
-                bold_content.push(bc);
-            }
-            spans.push(Span::styled(
-                bold_content,
-                Style::default()
+    use mandu_core::blocks::TypstInlineKind;
+    mandu_core::blocks::parse_typst_inline(text)
+        .into_iter()
+        .map(|span| {
+            let style = match span.kind {
+                TypstInlineKind::Plain => Style::default().fg(Color::Gray),
+                TypstInlineKind::Bold => Style::default()
                     .fg(Color::White)
                     .add_modifier(Modifier::BOLD),
-            ));
-        } else {
-            current.push(c);
-        }
-    }
-
-    if !current.is_empty() {
-        spans.push(Span::styled(current, Style::default().fg(Color::Gray)));
-    }
-
-    spans
+                TypstInlineKind::Math => Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD | Modifier::ITALIC),
+            };
+            Span::styled(span.text, style)
+        })
+        .collect()
 }
 
 /// Renderiza prévia tipográfica de blocos Typst/Joaju na TUI.
@@ -1145,254 +1000,36 @@ pub fn render_typst_preview(code: &str, width: usize) -> Vec<Line<'static>> {
 /// Analisa spans inline em Markdown reconhecendo formatação (**negrito**, *itálico*, código), wikilinks [[...]] e tags @citação
 #[must_use]
 pub fn parse_inline_spans(line: &str) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    let mut i = 0;
-    let bytes = line.as_bytes();
-    let len = bytes.len();
-    let mut plain_start = 0;
-
-    while i < len {
-        let slice = &line[i..];
-
-        // 1. Wikilinks [[alvo|título]] ou [[alvo]]
-        if slice.starts_with("[[") {
-            if let Some(end) = line[i + 2..].find("]]") {
-                if i > plain_start {
-                    spans.push(Span::styled(
-                        line[plain_start..i].to_string(),
-                        Style::default().fg(Color::Rgb(220, 220, 225)),
-                    ));
-                }
-                let link_content = &line[i + 2..i + 2 + end];
-                let display = if let Some(pipe) = link_content.find('|') {
-                    format!("🔗 {}", link_content[pipe + 1..].trim())
-                } else {
-                    format!("🔗 {}", link_content.trim())
-                };
-                spans.push(Span::styled(
-                    display,
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::UNDERLINED),
-                ));
-                i += 2 + end + 2;
-                plain_start = i;
-                continue;
-            }
-        }
-
-        // 2. Citação acadêmica: @chave
-        if slice.starts_with('@')
-            && (i == 0
-                || line[..i]
-                    .ends_with(|c: char| c.is_whitespace() || c == '(' || c == '[' || c == '{'))
-        {
-            let after = &line[i..];
-            let end = after
-                .find(|c: char| {
-                    c.is_whitespace() || c == ',' || c == '.' || c == ')' || c == ']' || c == ';'
-                })
-                .unwrap_or(after.len());
-            if end > 1 {
-                if i > plain_start {
-                    spans.push(Span::styled(
-                        line[plain_start..i].to_string(),
-                        Style::default().fg(Color::Rgb(220, 220, 225)),
-                    ));
-                }
-                let cite = &after[..end];
-                spans.push(Span::styled(
-                    cite.to_string(),
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(Modifier::BOLD),
-                ));
-                i += end;
-                plain_start = i;
-                continue;
-            }
-        }
-
-        // 3. Negrito e Itálico combinados: ***texto*** ou ___texto___
-        if slice.starts_with("***") {
-            if let Some(end) = line[i + 3..].find("***") {
-                if end > 0 {
-                    if i > plain_start {
-                        spans.push(Span::styled(
-                            line[plain_start..i].to_string(),
-                            Style::default().fg(Color::Rgb(220, 220, 225)),
-                        ));
+    use mandu_core::blocks::InlineKind;
+    let plain_style = Style::default().fg(Color::Rgb(220, 220, 225));
+    mandu_core::blocks::parse_inline_spans(line)
+        .into_iter()
+        .map(|span| {
+            let style = match span.kind {
+                InlineKind::Plain | InlineKind::Italic => {
+                    let mut style = plain_style;
+                    if span.kind == InlineKind::Italic {
+                        style = style.add_modifier(Modifier::ITALIC);
                     }
-                    let inner = &line[i + 3..i + 3 + end];
-                    spans.push(Span::styled(
-                        inner.to_string(),
-                        Style::default()
-                            .fg(Color::White)
-                            .add_modifier(Modifier::BOLD | Modifier::ITALIC),
-                    ));
-                    i += 3 + end + 3;
-                    plain_start = i;
-                    continue;
+                    style
                 }
-            }
-        } else if slice.starts_with("___") {
-            if let Some(end) = line[i + 3..].find("___") {
-                if end > 0 {
-                    if i > plain_start {
-                        spans.push(Span::styled(
-                            line[plain_start..i].to_string(),
-                            Style::default().fg(Color::Rgb(220, 220, 225)),
-                        ));
-                    }
-                    let inner = &line[i + 3..i + 3 + end];
-                    spans.push(Span::styled(
-                        inner.to_string(),
-                        Style::default()
-                            .fg(Color::White)
-                            .add_modifier(Modifier::BOLD | Modifier::ITALIC),
-                    ));
-                    i += 3 + end + 3;
-                    plain_start = i;
-                    continue;
-                }
-            }
-        }
-
-        // 4. Negrito: **texto** ou __texto__
-        if slice.starts_with("**") {
-            if let Some(end) = line[i + 2..].find("**") {
-                if end > 0 {
-                    if i > plain_start {
-                        spans.push(Span::styled(
-                            line[plain_start..i].to_string(),
-                            Style::default().fg(Color::Rgb(220, 220, 225)),
-                        ));
-                    }
-                    let inner = &line[i + 2..i + 2 + end];
-                    spans.push(Span::styled(
-                        inner.to_string(),
-                        Style::default()
-                            .fg(Color::White)
-                            .add_modifier(Modifier::BOLD),
-                    ));
-                    i += 2 + end + 2;
-                    plain_start = i;
-                    continue;
-                }
-            }
-        } else if slice.starts_with("__") {
-            if let Some(end) = line[i + 2..].find("__") {
-                if end > 0 {
-                    if i > plain_start {
-                        spans.push(Span::styled(
-                            line[plain_start..i].to_string(),
-                            Style::default().fg(Color::Rgb(220, 220, 225)),
-                        ));
-                    }
-                    let inner = &line[i + 2..i + 2 + end];
-                    spans.push(Span::styled(
-                        inner.to_string(),
-                        Style::default()
-                            .fg(Color::White)
-                            .add_modifier(Modifier::BOLD),
-                    ));
-                    i += 2 + end + 2;
-                    plain_start = i;
-                    continue;
-                }
-            }
-        }
-
-        // 5. Código inline: `código`
-        if slice.starts_with('`') {
-            if let Some(end) = line[i + 1..].find('`') {
-                if end > 0 {
-                    if i > plain_start {
-                        spans.push(Span::styled(
-                            line[plain_start..i].to_string(),
-                            Style::default().fg(Color::Rgb(220, 220, 225)),
-                        ));
-                    }
-                    let inner = &line[i + 1..i + 1 + end];
-                    spans.push(Span::styled(
-                        inner.to_string(),
-                        Style::default().fg(Color::Rgb(160, 220, 255)),
-                    ));
-                    i += 1 + end + 1;
-                    plain_start = i;
-                    continue;
-                }
-            }
-        }
-
-        // 6. Itálico: *texto* ou _texto_
-        if slice.starts_with('*') {
-            if let Some(end) = line[i + 1..].find('*') {
-                if end > 0 && !line[i + 1..i + 1 + end].starts_with('*') {
-                    if i > plain_start {
-                        spans.push(Span::styled(
-                            line[plain_start..i].to_string(),
-                            Style::default().fg(Color::Rgb(220, 220, 225)),
-                        ));
-                    }
-                    let inner = &line[i + 1..i + 1 + end];
-                    spans.push(Span::styled(
-                        inner.to_string(),
-                        Style::default()
-                            .fg(Color::Rgb(220, 220, 225))
-                            .add_modifier(Modifier::ITALIC),
-                    ));
-                    i += 1 + end + 1;
-                    plain_start = i;
-                    continue;
-                }
-            }
-        } else if slice.starts_with('_') {
-            let is_boundary = i == 0
-                || line[..i].ends_with(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
-            if is_boundary {
-                if let Some(end) = line[i + 1..].find('_') {
-                    if end > 0 && !line[i + 1..i + 1 + end].starts_with('_') {
-                        if i > plain_start {
-                            spans.push(Span::styled(
-                                line[plain_start..i].to_string(),
-                                Style::default().fg(Color::Rgb(220, 220, 225)),
-                            ));
-                        }
-                        let inner = &line[i + 1..i + 1 + end];
-                        spans.push(Span::styled(
-                            inner.to_string(),
-                            Style::default()
-                                .fg(Color::Rgb(220, 220, 225))
-                                .add_modifier(Modifier::ITALIC),
-                        ));
-                        i += 1 + end + 1;
-                        plain_start = i;
-                        continue;
-                    }
-                }
-            }
-        }
-
-        let c = line[i..].chars().next().unwrap_or(' ');
-        i += c.len_utf8();
-    }
-
-    if plain_start < len {
-        spans.push(Span::styled(
-            line[plain_start..].to_string(),
-            Style::default().fg(Color::Rgb(220, 220, 225)),
-        ));
-    }
-
-    if spans.is_empty() {
-        spans.push(Span::styled(
-            line.to_string(),
-            Style::default().fg(Color::Rgb(220, 220, 225)),
-        ));
-    }
-
-    spans
+                InlineKind::Bold => Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
+                InlineKind::BoldItalic => Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD | Modifier::ITALIC),
+                InlineKind::Code => Style::default().fg(Color::Rgb(160, 220, 255)),
+                InlineKind::WikiLink { .. } => Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::UNDERLINED),
+                InlineKind::Citation => Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            };
+            Span::styled(span.text, style)
+        })
+        .collect()
 }
 
 /// Renderiza linhas de Markdown na TUI com auto-incremento de listas ordenadas e blocos ricos.

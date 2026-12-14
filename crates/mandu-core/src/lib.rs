@@ -2,6 +2,7 @@
 
 pub mod about;
 pub mod autocomplete;
+pub mod blocks;
 pub mod citations;
 pub mod config;
 #[cfg(feature = "storage-local")]
