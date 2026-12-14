@@ -322,7 +322,7 @@ pub enum ReferenceDiagnostic {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReferenceAnalysis {
     NotReference,
-    Reference(Reference),
+    Reference(Box<Reference>),
     Invalid(ReferenceDiagnostic),
 }
 
@@ -415,7 +415,7 @@ pub fn analyze_reference(note: &Note) -> ReferenceAnalysis {
         _ => Vec::new(),
     };
 
-    ReferenceAnalysis::Reference(Reference {
+    ReferenceAnalysis::Reference(Box::new(Reference {
         citekey,
         previous_citekeys: fm_str_list(&val, "citekeys_anteriores"),
         zotero_key,
@@ -451,7 +451,7 @@ pub fn analyze_reference(note: &Note) -> ReferenceAnalysis {
         excerpts: extract_excerpts(&note.body),
         note_path: path,
         raw_frontmatter_json: Some(fm_json.clone()),
-    })
+    }))
 }
 
 /// Extrai a referência completa da nota, se ela for referência válida
@@ -460,7 +460,7 @@ pub fn analyze_reference(note: &Note) -> ReferenceAnalysis {
 #[must_use]
 pub fn parse_reference(note: &Note) -> Option<Reference> {
     match analyze_reference(note) {
-        ReferenceAnalysis::Reference(r) => Some(r),
+        ReferenceAnalysis::Reference(r) => Some(*r),
         _ => None,
     }
 }
@@ -585,7 +585,7 @@ impl ReferenceIndex {
         let mut index = Self::default();
         for note in notes {
             match analyze_reference(note) {
-                ReferenceAnalysis::Reference(r) => index.insert(r),
+                ReferenceAnalysis::Reference(r) => index.insert(*r),
                 ReferenceAnalysis::Invalid(d) => index.diagnostics.push(d),
                 ReferenceAnalysis::NotReference => {}
             }
