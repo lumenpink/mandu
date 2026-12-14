@@ -256,24 +256,99 @@ pub fn App(props: AppProps) -> Element {
                 }
             }
 
-            // Citation Modal
+            // Citation Modal (picker em três passos do core, #91)
             if state().show_citation_modal {
-                CitationModal {
-                    query: state().citation_query.clone(),
-                    results: state().citation_results.clone(),
-                    filter_by_collections: state().citation_filter_collections,
-                    on_search: move |q: String| {
-                        state.write().search_citations(&q);
-                    },
-                    on_toggle_filter: move |_| {
-                        state.write().toggle_citation_filter();
-                    },
-                    on_select: move |citekey: String| {
-                        state.write().insert_citation(&citekey);
-                    },
-                    on_close: move |_| {
-                        state.write().close_citation_picker();
-                    },
+                {
+                    let picker = state().citation_picker.clone();
+                    let (step, mode, narrative, excerpts, has_excerpt) = match &picker {
+                        Some(p) => (
+                            p.step,
+                            p.mode,
+                            p.narrative,
+                            p.current_reference()
+                                .map(|r| r.excerpts.clone())
+                                .unwrap_or_default(),
+                            p.current_excerpt().is_some(),
+                        ),
+                        None => (
+                            mandu_core::citations::PickerStep::Reference,
+                            mandu_core::citations::PickerMode::Simple,
+                            false,
+                            Vec::new(),
+                            false,
+                        ),
+                    };
+                    let page_removed = picker.as_ref().is_some_and(|p| p.page_removed);
+                    let diagnostics: Vec<String> = state()
+                        .reference_diagnostics
+                        .iter()
+                        .map(|d| match d {
+                            mandu_core::refs::ReferenceDiagnostic::MissingCitekey { path } => {
+                                format!("{path}: referência sem citekey do Better BibTeX")
+                            }
+                            mandu_core::refs::ReferenceDiagnostic::MissingZoteroKey {
+                                path,
+                                citekey,
+                            } => format!("{path}: @{citekey} sem zotero_key"),
+                            mandu_core::refs::ReferenceDiagnostic::DuplicateCitekey {
+                                citekey,
+                                paths,
+                            } => format!("@{citekey} duplicada em {}", paths.join(" e ")),
+                        })
+                        .collect();
+                    rsx! {
+                        CitationModal {
+                            step: step,
+                            query: state().citation_query.clone(),
+                            results: state().citation_results.clone(),
+                            filter_by_collections: state().citation_filter_collections,
+                            excerpts: excerpts,
+                            has_excerpt: has_excerpt,
+                            excerpt_selected: state().citation_excerpt_selected,
+                            page_text: state().citation_page_text.clone(),
+                            page_removed: page_removed,
+                            mode: mode,
+                            narrative: narrative,
+                            syntax_preview: state().citation_syntax_preview(),
+                            diagnostics: diagnostics,
+                            on_search: move |q: String| {
+                                state.write().search_citations(&q);
+                            },
+                            on_toggle_filter: move |_| {
+                                state.write().toggle_citation_filter();
+                            },
+                            on_select_reference: move |idx: usize| {
+                                state.write().citation_choose_reference(idx);
+                            },
+                            on_select_excerpt: move |idx: usize| {
+                                state.write().citation_choose_excerpt(idx);
+                            },
+                            on_select_no_excerpt: move |_| {
+                                state.write().citation_choose_no_excerpt();
+                            },
+                            on_page_change: move |text: String| {
+                                state.write().citation_set_page_text(&text);
+                            },
+                            on_toggle_page_off: move |_| {
+                                state.write().citation_toggle_page_off();
+                            },
+                            on_mode_change: move |m: mandu_core::citations::PickerMode| {
+                                state.write().citation_set_mode(m);
+                            },
+                            on_toggle_narrative: move |_| {
+                                state.write().citation_toggle_narrative();
+                            },
+                            on_back: move |_| {
+                                state.write().citation_back();
+                            },
+                            on_insert: move |_| {
+                                state.write().insert_citation_from_picker();
+                            },
+                            on_close: move |_| {
+                                state.write().close_citation_picker();
+                            },
+                        }
+                    }
                 }
             }
 

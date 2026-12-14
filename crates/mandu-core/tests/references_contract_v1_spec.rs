@@ -296,6 +296,52 @@ fn picker_tres_passos_monta_sintaxe() {
 }
 
 #[test]
+fn picker_respeita_pagina_oculta_do_documento() {
+    // Contrato 6.3 como padrão do picker (#91): documento com
+    // `referencias.pagina: ocultar` faz a citação nascer sem página;
+    // restaurar a página no picker emite `page=auto`.
+    let n = nota("refs/a.md", REF_COMPLETA);
+    let index = ReferenceIndex::from_notes(&[n]);
+
+    let mut picker = CitationPicker::new(index.references.clone(), None);
+    picker.doc_hides_pages = true;
+    picker.choose_reference(0).expect("escolhe referência");
+    picker.choose_excerpt(0).expect("escolhe extrato");
+    picker.mode = PickerMode::ExcerptReference;
+    assert_eq!(
+        picker.build_syntax(),
+        "[@silvaEducacaoPopular2024#^extrato-EFGH5678, page=none]"
+    );
+
+    // Restaurar a página reativa explicitamente com page=auto.
+    picker.toggle_page_off();
+    assert_eq!(
+        picker.build_syntax(),
+        "[@silvaEducacaoPopular2024#^extrato-EFGH5678, page=auto]"
+    );
+
+    // Sem extrato, a citação simples também nasce sem página.
+    let mut simples = CitationPicker::new(index.references.clone(), None);
+    simples.doc_hides_pages = true;
+    simples.choose_reference(0).expect("ref");
+    simples.choose_no_excerpt();
+    assert_eq!(
+        simples.build_syntax(),
+        "[@silvaEducacaoPopular2024, page=none]"
+    );
+
+    // Sem o padrão do documento, nada muda: página do extrato implícita.
+    let mut padrao = CitationPicker::new(index.references.clone(), None);
+    padrao.choose_reference(0).expect("ref");
+    padrao.choose_excerpt(0).expect("extrato");
+    padrao.mode = PickerMode::ExcerptReference;
+    assert_eq!(
+        padrao.build_syntax(),
+        "[@silvaEducacaoPopular2024#^extrato-EFGH5678]"
+    );
+}
+
+#[test]
 fn migracao_de_citacoes_soltas_com_relatorio() {
     let doc = "Como mostra @silva2024 no capítulo e [@santos2023] já citado.\n\
                Fale com ana@exemplo.com ou veja `@silva2024` no código.\n\

@@ -64,9 +64,14 @@ Redigindo no navegador:
     assert!(state.show_citation_modal);
     assert_eq!(state.citation_results.len(), 1);
 
-    state.insert_citation("silva2024");
+    // Fluxo do picker do core (#91): referência -> sem extrato ->
+    // insere a sintaxe do contrato e fecha.
+    state.citation_choose_reference(0);
+    state.citation_choose_no_excerpt();
+    assert_eq!(state.citation_syntax_preview(), "[@silva2024]");
+    state.insert_citation_from_picker();
     assert!(!state.show_citation_modal);
-    assert!(state.buffer.contains("@silva2024"));
+    assert!(state.buffer.contains("[@silva2024]"));
 }
 
 #[test]

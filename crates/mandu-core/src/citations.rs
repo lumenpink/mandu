@@ -257,6 +257,11 @@ pub struct CitationPicker {
     pub narrative: bool,
     pub allowed_collections: Option<Vec<String>>,
     pub filter_by_collections: bool,
+    /// Padrão do documento que cita (seção 6.3): com
+    /// `referencias.pagina: ocultar` no frontmatter, a citação nasce
+    /// sem página (`page=none`); reativar a página no picker emite
+    /// `page=auto`. As interfaces ligam isto ao abrir o picker.
+    pub doc_hides_pages: bool,
     references: Vec<Reference>,
 }
 
@@ -278,6 +283,7 @@ impl CitationPicker {
             narrative: false,
             allowed_collections,
             filter_by_collections,
+            doc_hides_pages: false,
             references,
         };
         picker.refresh_results();
@@ -364,7 +370,8 @@ impl CitationPicker {
             .get(index)
             .ok_or("extrato fora da lista")?;
         self.page = excerpt.page_label.clone();
-        self.page_removed = false;
+        // Documento que oculta páginas: a citação nasce sem página.
+        self.page_removed = self.doc_hides_pages;
         self.selected_excerpt = Some(index);
         self.mode = PickerMode::ExcerptReference;
         self.step = PickerStep::Mode;
@@ -375,7 +382,8 @@ impl CitationPicker {
     pub fn choose_no_excerpt(&mut self) {
         self.selected_excerpt = None;
         self.page = None;
-        self.page_removed = false;
+        // Documento que oculta páginas: a citação nasce sem página.
+        self.page_removed = self.doc_hides_pages;
         self.mode = PickerMode::Simple;
         self.step = PickerStep::Mode;
     }
@@ -435,6 +443,10 @@ impl CitationPicker {
         } else if let (Some(page), Some(excerpt)) = (&self.page, excerpt) {
             if excerpt.page_label.as_ref() != Some(page) {
                 format!(", page={page}")
+            } else if self.doc_hides_pages {
+                // Página restaurada num documento que as oculta:
+                // reativar explicitamente (seção 6.3, precedência 1).
+                ", page=auto".to_string()
             } else {
                 String::new()
             }

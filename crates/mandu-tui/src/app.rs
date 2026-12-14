@@ -690,15 +690,23 @@ impl TuiApp<'_> {
             // (varredura, com extratos) + as que só estão no índice
             // enxuto do banco, convertidas sem extrato.
             let mut full = self.full_references.clone();
+            let diagnosed = mandu_core::refs::diagnostic_paths(&self.reference_diagnostics);
             for md in &self.citation.all_references {
+                if diagnosed.contains(&md.note_path) {
+                    continue;
+                }
                 if !full.iter().any(|r| r.citekey == md.citekey) {
-                    full.push(reference_from_md(md));
+                    full.push(mandu_core::refs::reference_from_md(md));
                 }
             }
-            self.citation.picker = Some(mandu_core::citations::CitationPicker::new(
+            let mut picker = mandu_core::citations::CitationPicker::new(
                 full,
                 self.citation.allowed_collections.clone(),
-            ));
+            );
+            // Padrão do documento (contrato 6.3): página oculta no
+            // frontmatter faz a citação nascer sem página.
+            picker.doc_hides_pages = mandu_core::citations::document_hides_pages(&text);
+            self.citation.picker = Some(picker);
             self.citation.query.clear();
             self.citation.selected_index = 0;
             self.citation.excerpt_selected = 0;
@@ -721,7 +729,7 @@ impl TuiApp<'_> {
             self.citation.results = picker
                 .results
                 .iter()
-                .map(reference_md_from_reference)
+                .map(mandu_core::refs::reference_md_from_reference)
                 .collect();
             self.citation.filter_by_collections = picker.filter_by_collections;
             self.citation.allowed_collections = picker.allowed_collections.clone();
@@ -1392,53 +1400,6 @@ impl TuiApp<'_> {
             self.mode.label()
         )
     }
-}
-
-/// Converte a referência completa do contrato para o modelo enxuto
-/// do índice (`ReferenceMd`), para renderização e compatibilidade.
-fn reference_md_from_reference(r: &mandu_core::refs::Reference) -> mandu_core::refs::ReferenceMd {
-    let authors = r
-        .authors
-        .iter()
-        .map(mandu_core::refs::AuthorName::display)
-        .collect::<Vec<_>>()
-        .join("; ");
-    mandu_core::refs::ReferenceMd {
-        citekey: r.citekey.clone(),
-        note_path: r.note_path.clone(),
-        doi: r.doi.clone(),
-        title: r.title.clone(),
-        authors_json: if authors.is_empty() {
-            None
-        } else {
-            Some(authors)
-        },
-        year: r.year,
-        csl_yaml: r.raw_frontmatter_json.clone(),
-        collections: r.collections.clone(),
-    }
-}
-
-/// Converte o modelo enxuto do índice para a referência do contrato
-/// (sem extratos: o índice enxuto não os guarda).
-fn reference_from_md(md: &mandu_core::refs::ReferenceMd) -> mandu_core::refs::Reference {
-    let mut reference = mandu_core::refs::Reference {
-        citekey: md.citekey.clone(),
-        title: md.title.clone(),
-        year: md.year,
-        doi: md.doi.clone(),
-        collections: md.collections.clone(),
-        note_path: md.note_path.clone(),
-        raw_frontmatter_json: md.csl_yaml.clone(),
-        ..Default::default()
-    };
-    if let Some(authors) = &md.authors_json {
-        reference.authors = vec![mandu_core::refs::AuthorName {
-            literal: Some(authors.clone()),
-            ..Default::default()
-        }];
-    }
-    reference
 }
 
 /// Lê o `nome.schema.toml` ao lado do CSV pelo storage da casca e entrega

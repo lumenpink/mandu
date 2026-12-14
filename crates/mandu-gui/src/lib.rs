@@ -34,6 +34,18 @@ pub struct CitationModalState {
     pub all_references: Vec<mandu_core::refs::ReferenceMd>,
     pub allowed_collections: Option<Vec<String>>,
     pub filter_by_collections: bool,
+    /// Máquina do picker em três passos do mandu-core (#91): a GUI só
+    /// pinta o estado dela e traduz tecla/clique para os métodos dela.
+    pub picker: Option<mandu_core::citations::CitationPicker>,
+    /// Linha selecionada no passo 2 (extratos + a opção "sem extrato"
+    /// na posição `extratos.len()`).
+    pub excerpt_selected: usize,
+    /// Espelho editável do campo de página do passo 2.
+    pub page_text: String,
+    /// Passo 2 com o campo de página em edição (Tab alterna).
+    pub page_focus: bool,
+    /// Diagnósticos de indexação exibidos ao abrir o picker.
+    pub diagnostics: Vec<mandu_core::refs::ReferenceDiagnostic>,
 }
 
 pub struct ManduApp {
@@ -338,13 +350,102 @@ impl ManduApp {
                 .as_ref()
                 .and_then(|d| d.list_all_references().ok())
                 .unwrap_or_default();
+
+            // Fontes do picker (#91), iguais às da TUI: referências
+            // completas do contrato (varredura do cofre, com extratos
+            // e diagnósticos) + as que só estão no índice enxuto do
+            // banco, convertidas sem extrato.
+            let mut full: Vec<mandu_core::refs::Reference> = Vec::new();
+            let mut diagnostics: Vec<mandu_core::refs::ReferenceDiagnostic> = Vec::new();
+            if let Some(ref v_path) = self.vault_path {
+                if v_path.is_dir() {
+                    let notes = mandu_core::service::scan_vault(Some(v_path));
+                    let index = mandu_core::refs::ReferenceIndex::from_notes(&notes);
+                    full = index.references;
+                    diagnostics = index.diagnostics;
+                }
+            }
+            let diagnosed = mandu_core::refs::diagnostic_paths(&diagnostics);
+            for md in &self.citation.all_references {
+                if diagnosed.contains(&md.note_path) {
+                    continue;
+                }
+                if !full.iter().any(|r| r.citekey == md.citekey) {
+                    full.push(mandu_core::refs::reference_from_md(md));
+                }
+            }
+            let mut picker = mandu_core::citations::CitationPicker::new(
+                full,
+                self.citation.allowed_collections.clone(),
+            );
+            // Padrão do documento (contrato 6.3): página oculta no
+            // frontmatter faz a citação nascer sem página.
+            picker.doc_hides_pages =
+                mandu_core::citations::document_hides_pages(&self.state.buffer);
+            self.citation.picker = Some(picker);
+            self.citation.diagnostics = diagnostics;
             self.citation.query.clear();
             self.citation.selected_index = 0;
-            self.update_citation_results();
+            self.citation.excerpt_selected = 0;
+            self.citation.page_text.clear();
+            self.citation.page_focus = false;
+            self.sync_citation_from_picker();
+
+            if !self.citation.diagnostics.is_empty() {
+                self.state.status_message = Some(format!(
+                    "Referências: {} diagnóstico(s) de indexação (citekey ausente ou duplicada)",
+                    self.citation.diagnostics.len()
+                ));
+            }
+        }
+    }
+
+    /// Espelha o estado do picker do core nos campos do modal que a
+    /// renderização lê (resultados, filtro, coleções). A seleção é
+    /// preservada pela citekey: alternar o filtro reordena a lista,
+    /// mas não troca a referência destacada.
+    fn sync_citation_from_picker(&mut self) {
+        let prev_citekey = self
+            .citation
+            .results
+            .get(self.citation.selected_index)
+            .map(|r| r.citekey.clone());
+        if let Some(picker) = &self.citation.picker {
+            self.citation.results = picker
+                .results
+                .iter()
+                .map(mandu_core::refs::reference_md_from_reference)
+                .collect();
+            self.citation.filter_by_collections = picker.filter_by_collections;
+            self.citation.allowed_collections = picker.allowed_collections.clone();
+            if let Some(prev) = prev_citekey {
+                if let Some(pos) = self.citation.results.iter().position(|r| r.citekey == prev) {
+                    self.citation.selected_index = pos;
+                    return;
+                }
+            }
+            if self.citation.selected_index >= self.citation.results.len() {
+                self.citation.selected_index = 0;
+            }
         }
     }
 
     pub fn update_citation_results(&mut self) {
+        if self.citation.picker.is_some() {
+            if let Some(picker) = &mut self.citation.picker {
+                picker.query = self.citation.query.clone();
+                picker.refresh_results();
+            }
+            self.sync_citation_from_picker();
+            if self.citation.selected_index >= self.citation.results.len() {
+                self.citation.selected_index = 0;
+            }
+            return;
+        }
+        self.update_citation_results_legacy();
+    }
+
+    fn update_citation_results_legacy(&mut self) {
         let prev_selected_citekey = self
             .citation
             .results
@@ -411,6 +512,49 @@ impl ManduApp {
         self.update_citation_results();
     }
 
+    fn citation_excerpt_count(&self) -> usize {
+        self.citation
+            .picker
+            .as_ref()
+            .and_then(|p| p.current_reference())
+            .map_or(0, |r| r.excerpts.len())
+    }
+
+    /// Marca o buffer como editado após uma inserção no editor.
+    fn mark_buffer_edited(&mut self) {
+        self.state.word_count = self.state.buffer.split_whitespace().count();
+        self.is_dirty = true;
+        self.state.is_dirty = true;
+        self.last_edit_time = Some(std::time::Instant::now());
+        self.autosave_feedback_until = None;
+    }
+
+    /// Insere a sintaxe montada pelo picker do core e fecha o modal
+    /// (#91). Os editores da GUI não expõem a posição do cursor de
+    /// texto; a inserção segue o ponto que a interface já usa para os
+    /// demais trechos inseridos (fim do buffer).
+    fn insert_citation_and_close(&mut self) {
+        if let Some(picker) = &self.citation.picker {
+            let syntax = picker.build_syntax();
+            if !syntax.is_empty() {
+                self.state.buffer.push_str(&syntax);
+                self.mark_buffer_edited();
+            }
+        }
+        self.state.is_citation_open = false;
+        self.citation.query.clear();
+    }
+
+    /// Sincroniza o espelho do campo de página com o picker.
+    fn sync_citation_page_text(&mut self) {
+        self.citation.page_text = self
+            .citation
+            .picker
+            .as_ref()
+            .and_then(|p| p.page.clone())
+            .unwrap_or_default();
+    }
+
     pub fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         // Atalhos de navegação e seleção na modal de busca
         if self.state.is_search_open {
@@ -437,37 +581,154 @@ impl ManduApp {
             });
         }
 
-        // Atalhos de navegação e seleção na modal de citação
+        // Atalhos do modal de citação, seguindo a tabela da seção 8
+        // do contrato (equivalentes da TUI): Enter avança/confirma,
+        // Shift+Enter insere no modo direto, Tab alterna coleções
+        // (passo 1), vai ao campo de página (passo 2) ou alterna a
+        // forma narrativa (passo 3), Ctrl+P remove/restaura a página
+        // e Esc volta um passo.
         if self.state.is_citation_open {
+            use mandu_core::citations::{PickerMode, PickerStep};
+
+            let step = self.citation.picker.as_ref().map(|p| p.step);
             ctx.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
-                    self.state.is_citation_open = false;
+                if i.consume_key(egui::Modifiers::COMMAND, egui::Key::P) {
+                    if let Some(picker) = &mut self.citation.picker {
+                        picker.toggle_page_off();
+                    }
+                    self.sync_citation_page_text();
                 }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
-                    self.citation.filter_by_collections = !self.citation.filter_by_collections;
-                    self.update_citation_results();
-                }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
-                    self.citation.selected_index = self.citation.selected_index.saturating_sub(1);
-                }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
-                    && !self.citation.results.is_empty()
-                    && self.citation.selected_index + 1 < self.citation.results.len()
-                {
-                    self.citation.selected_index += 1;
-                }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                    && !self.citation.results.is_empty()
-                {
-                    if let Some(r) = self.citation.results.get(self.citation.selected_index) {
-                        let citekey = r.citekey.clone();
-                        self.state.buffer.push_str(&format!("@{citekey}"));
-                        self.state.word_count = self.state.buffer.split_whitespace().count();
-                        self.is_dirty = true;
-                        self.state.is_dirty = true;
-                        self.last_edit_time = Some(std::time::Instant::now());
-                        self.autosave_feedback_until = None;
-                        self.state.is_citation_open = false;
+
+                match step {
+                    Some(PickerStep::Reference) => {
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                            self.state.is_citation_open = false;
+                            self.citation.query.clear();
+                        }
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                            if let Some(picker) = &mut self.citation.picker {
+                                picker.toggle_collections_filter();
+                            }
+                            self.sync_citation_from_picker();
+                        }
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                            self.citation.selected_index =
+                                self.citation.selected_index.saturating_sub(1);
+                        }
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                            && !self.citation.results.is_empty()
+                            && self.citation.selected_index + 1 < self.citation.results.len()
+                        {
+                            self.citation.selected_index += 1;
+                        }
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                            && !self.citation.results.is_empty()
+                        {
+                            let idx = self.citation.selected_index;
+                            if let Some(picker) = &mut self.citation.picker {
+                                if picker.choose_reference(idx).is_ok() {
+                                    self.citation.excerpt_selected = 0;
+                                    self.citation.page_focus = false;
+                                }
+                            }
+                        }
+                    }
+                    Some(PickerStep::ExcerptPage) => {
+                        let count = self.citation_excerpt_count();
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                            if let Some(picker) = &mut self.citation.picker {
+                                picker.back();
+                            }
+                            self.citation.page_focus = false;
+                        }
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                            self.citation.page_focus = !self.citation.page_focus;
+                        }
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+                            && !self.citation.page_focus
+                        {
+                            self.citation.excerpt_selected =
+                                self.citation.excerpt_selected.saturating_sub(1);
+                        }
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                            && !self.citation.page_focus
+                            && self.citation.excerpt_selected < count
+                        {
+                            self.citation.excerpt_selected += 1;
+                        }
+                        if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter)
+                            && self.citation.excerpt_selected < count
+                        {
+                            let sel = self.citation.excerpt_selected;
+                            if let Some(picker) = &mut self.citation.picker {
+                                let _ = picker.choose_excerpt(sel);
+                                picker.mode = PickerMode::Direct;
+                            }
+                            self.insert_citation_and_close();
+                        } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+                            let sel = self.citation.excerpt_selected;
+                            if let Some(picker) = &mut self.citation.picker {
+                                if sel < count {
+                                    let _ = picker.choose_excerpt(sel);
+                                } else {
+                                    picker.choose_no_excerpt();
+                                }
+                            }
+                            self.citation.page_focus = false;
+                            self.sync_citation_page_text();
+                        }
+                    }
+                    Some(PickerStep::Mode) => {
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                            if let Some(picker) = &mut self.citation.picker {
+                                picker.back();
+                            }
+                        }
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                            if let Some(picker) = &mut self.citation.picker {
+                                picker.narrative = !picker.narrative;
+                            }
+                        }
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+                            || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                        {
+                            let has_excerpt = self
+                                .citation
+                                .picker
+                                .as_ref()
+                                .and_then(|p| p.current_excerpt())
+                                .is_some();
+                            if let Some(picker) = &mut self.citation.picker {
+                                picker.mode = match (picker.mode, has_excerpt) {
+                                    (PickerMode::Simple, true) => PickerMode::ExcerptReference,
+                                    (PickerMode::ExcerptReference, true) => PickerMode::Direct,
+                                    (PickerMode::Direct, true) => PickerMode::Simple,
+                                    _ => PickerMode::Simple,
+                                };
+                            }
+                        }
+                        if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter) {
+                            let has_excerpt = self
+                                .citation
+                                .picker
+                                .as_ref()
+                                .and_then(|p| p.current_excerpt())
+                                .is_some();
+                            if has_excerpt {
+                                if let Some(picker) = &mut self.citation.picker {
+                                    picker.mode = PickerMode::Direct;
+                                }
+                                self.insert_citation_and_close();
+                            }
+                        } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+                            self.insert_citation_and_close();
+                        }
+                    }
+                    None => {
+                        if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                            self.state.is_citation_open = false;
+                            self.citation.query.clear();
+                        }
                     }
                 }
             });
@@ -597,83 +858,310 @@ impl ManduApp {
             return;
         }
 
-        let filter_mode_label = if self.citation.filter_by_collections {
-            "Coleções da Nota (Tab para alternar)"
-        } else {
-            "Todas as Referências (Tab para alternar)"
-        };
+        use mandu_core::citations::{PickerMode, PickerStep};
 
-        egui::Window::new("📚 Inserir Citação (@ref)")
+        let step = self
+            .citation
+            .picker
+            .as_ref()
+            .map_or(PickerStep::Reference, |p| p.step);
+
+        egui::Window::new("📚 Inserir Citação")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -80.0))
-            .fixed_size(egui::vec2(540.0, 360.0))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("🔍");
-                    let response = ui.add(
-                        egui::TextEdit::singleline(&mut self.citation.query)
-                            .hint_text("Buscar por citekey ou título...")
-                            .desired_width(f32::INFINITY),
-                    );
-                    if response.changed() {
-                        self.update_citation_results();
-                    }
-                });
+            .fixed_size(egui::vec2(540.0, 420.0))
+            .show(ctx, |ui| match step {
+                PickerStep::Reference => {
+                    let filter_mode_label = if self.citation.filter_by_collections {
+                        "Coleções da Nota (Tab para alternar)"
+                    } else {
+                        "Todas as Referências (Tab para alternar)"
+                    };
 
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(filter_mode_label).italics());
-                    if ui.button("Alternar Filtro (Tab)").clicked() {
-                        self.citation.filter_by_collections = !self.citation.filter_by_collections;
-                        self.update_citation_results();
-                    }
-                });
-
-                ui.separator();
-
-                egui::ScrollArea::vertical()
-                    .max_height(200.0)
-                    .show(ui, |ui| {
-                        let mut chosen_ref = None;
-                        for (idx, item) in self.citation.results.iter().enumerate() {
-                            let is_selected = idx == self.citation.selected_index;
-                            let year_str = item.year.map(|y| format!(" ({y})")).unwrap_or_default();
-                            let label_text =
-                                format!("@{} - {}{}", item.citekey, item.title, year_str);
-                            if ui.selectable_label(is_selected, label_text).clicked() {
-                                self.citation.selected_index = idx;
-                                chosen_ref = Some(item.citekey.clone());
-                            }
-                        }
-                        if let Some(citekey) = chosen_ref {
-                            self.state.buffer.push_str(&format!("@{citekey}"));
-                            self.state.word_count = self.state.buffer.split_whitespace().count();
-                            self.is_dirty = true;
-                            self.state.is_dirty = true;
-                            self.last_edit_time = Some(std::time::Instant::now());
-                            self.autosave_feedback_until = None;
-                            self.state.is_citation_open = false;
+                    ui.label(egui::RichText::new("Passo 1 de 3 — escolher a referência").strong());
+                    ui.horizontal(|ui| {
+                        ui.label("🔍");
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.citation.query)
+                                .hint_text("Buscar por citekey, título, autor ou ano...")
+                                .desired_width(f32::INFINITY),
+                        );
+                        if response.changed() {
+                            self.update_citation_results();
                         }
                     });
 
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("Inserir (Enter)").clicked() && !self.citation.results.is_empty() {
-                        if let Some(r) = self.citation.results.get(self.citation.selected_index) {
-                            let citekey = r.citekey.clone();
-                            self.state.buffer.push_str(&format!("@{citekey}"));
-                            self.state.word_count = self.state.buffer.split_whitespace().count();
-                            self.is_dirty = true;
-                            self.state.is_dirty = true;
-                            self.last_edit_time = Some(std::time::Instant::now());
-                            self.autosave_feedback_until = None;
-                            self.state.is_citation_open = false;
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(filter_mode_label).italics());
+                        if ui.button("Alternar Filtro (Tab)").clicked() {
+                            if let Some(picker) = &mut self.citation.picker {
+                                picker.toggle_collections_filter();
+                            }
+                            self.sync_citation_from_picker();
+                        }
+                    });
+
+                    if !self.citation.diagnostics.is_empty() {
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "⚠ {} diagnóstico(s) de indexação:",
+                                self.citation.diagnostics.len()
+                            ))
+                            .color(egui::Color32::from_rgb(255, 184, 108)),
+                        );
+                        for diagnostic in &self.citation.diagnostics {
+                            let text = match diagnostic {
+                                mandu_core::refs::ReferenceDiagnostic::MissingCitekey { path } => {
+                                    format!("• {path}: referência sem citekey do Better BibTeX")
+                                }
+                                mandu_core::refs::ReferenceDiagnostic::MissingZoteroKey {
+                                    path,
+                                    citekey,
+                                } => format!("• {path}: @{citekey} sem zotero_key"),
+                                mandu_core::refs::ReferenceDiagnostic::DuplicateCitekey {
+                                    citekey,
+                                    paths,
+                                } => format!("• @{citekey} duplicada em {}", paths.join(" e ")),
+                            };
+                            ui.label(egui::RichText::new(text).small());
                         }
                     }
-                    if ui.button("Fechar (Esc)").clicked() {
-                        self.state.is_citation_open = false;
+
+                    ui.separator();
+
+                    egui::ScrollArea::vertical()
+                        .max_height(180.0)
+                        .show(ui, |ui| {
+                            let mut chosen_idx = None;
+                            for (idx, item) in self.citation.results.iter().enumerate() {
+                                let is_selected = idx == self.citation.selected_index;
+                                let year_str =
+                                    item.year.map(|y| format!(" ({y})")).unwrap_or_default();
+                                let label_text =
+                                    format!("@{} - {}{}", item.citekey, item.title, year_str);
+                                if ui.selectable_label(is_selected, label_text).clicked() {
+                                    self.citation.selected_index = idx;
+                                    chosen_idx = Some(idx);
+                                }
+                            }
+                            if self.citation.results.is_empty() {
+                                ui.label("Nenhuma referência encontrada.");
+                            }
+                            if let Some(idx) = chosen_idx {
+                                if let Some(picker) = &mut self.citation.picker {
+                                    if picker.choose_reference(idx).is_ok() {
+                                        self.citation.excerpt_selected = 0;
+                                        self.citation.page_focus = false;
+                                    }
+                                }
+                            }
+                        });
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Avançar (Enter)").clicked()
+                            && !self.citation.results.is_empty()
+                        {
+                            let idx = self.citation.selected_index;
+                            if let Some(picker) = &mut self.citation.picker {
+                                if picker.choose_reference(idx).is_ok() {
+                                    self.citation.excerpt_selected = 0;
+                                    self.citation.page_focus = false;
+                                }
+                            }
+                        }
+                        if ui.button("Fechar (Esc)").clicked() {
+                            self.state.is_citation_open = false;
+                        }
+                    });
+                }
+                PickerStep::ExcerptPage => {
+                    let (citekey, title, excerpts) = self
+                        .citation
+                        .picker
+                        .as_ref()
+                        .and_then(|p| p.current_reference())
+                        .map(|r| (r.citekey.clone(), r.title.clone(), r.excerpts.clone()))
+                        .unwrap_or_default();
+
+                    ui.label(egui::RichText::new("Passo 2 de 3 — página ou extrato").strong());
+                    ui.label(egui::RichText::new(format!("@{citekey} - {title}")).italics());
+                    ui.separator();
+
+                    egui::ScrollArea::vertical()
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            let mut clicked: Option<Option<usize>> = None;
+                            for (idx, excerpt) in excerpts.iter().enumerate() {
+                                let is_selected = idx == self.citation.excerpt_selected;
+                                let page_str = excerpt
+                                    .page_label
+                                    .as_deref()
+                                    .map(|p| format!("p. {p}"))
+                                    .unwrap_or_else(|| "sem página".to_string());
+                                let inicio: String = excerpt.text.chars().take(60).collect();
+                                let removed_str = if excerpt.removed {
+                                    " (removido na origem)"
+                                } else {
+                                    ""
+                                };
+                                let label_text = format!("{page_str} — {inicio}…{removed_str}");
+                                if ui.selectable_label(is_selected, label_text).clicked() {
+                                    self.citation.excerpt_selected = idx;
+                                    clicked = Some(Some(idx));
+                                }
+                            }
+                            let no_excerpt_selected =
+                                self.citation.excerpt_selected >= excerpts.len();
+                            if ui
+                                .selectable_label(no_excerpt_selected, "Sem extrato")
+                                .clicked()
+                            {
+                                self.citation.excerpt_selected = excerpts.len();
+                                clicked = Some(None);
+                            }
+                            if let Some(choice) = clicked {
+                                if let Some(picker) = &mut self.citation.picker {
+                                    match choice {
+                                        Some(idx) => {
+                                            let _ = picker.choose_excerpt(idx);
+                                        }
+                                        None => picker.choose_no_excerpt(),
+                                    }
+                                }
+                                self.citation.page_focus = false;
+                                self.sync_citation_page_text();
+                            }
+                        });
+
+                    ui.separator();
+                    let page_removed = self
+                        .citation
+                        .picker
+                        .as_ref()
+                        .is_some_and(|p| p.page_removed);
+                    ui.horizontal(|ui| {
+                        ui.label("Página:");
+                        if page_removed {
+                            ui.label(egui::RichText::new("removida (page=none)").italics());
+                            if ui.button("Restaurar (Ctrl+P)").clicked() {
+                                if let Some(picker) = &mut self.citation.picker {
+                                    picker.toggle_page_off();
+                                }
+                                self.sync_citation_page_text();
+                            }
+                        } else {
+                            let response = ui.add(
+                                egui::TextEdit::singleline(&mut self.citation.page_text)
+                                    .hint_text("página do extrato")
+                                    .desired_width(120.0),
+                            );
+                            if response.changed() {
+                                let text = self.citation.page_text.clone();
+                                if let Some(picker) = &mut self.citation.picker {
+                                    picker.page = if text.trim().is_empty() {
+                                        None
+                                    } else {
+                                        Some(text)
+                                    };
+                                    picker.page_removed = false;
+                                }
+                            }
+                            if ui.button("Remover página (Ctrl+P)").clicked() {
+                                if let Some(picker) = &mut self.citation.picker {
+                                    picker.toggle_page_off();
+                                }
+                            }
+                        }
+                    });
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Voltar (Esc)").clicked() {
+                            if let Some(picker) = &mut self.citation.picker {
+                                picker.back();
+                            }
+                            self.citation.page_focus = false;
+                        }
+                        if ui.button("Fechar").clicked() {
+                            self.state.is_citation_open = false;
+                        }
+                    });
+                }
+                PickerStep::Mode => {
+                    let (mode, narrative, has_excerpt, syntax) = self
+                        .citation
+                        .picker
+                        .as_ref()
+                        .map(|p| {
+                            (
+                                p.mode,
+                                p.narrative,
+                                p.current_excerpt().is_some(),
+                                p.build_syntax(),
+                            )
+                        })
+                        .unwrap_or((PickerMode::Simple, false, false, String::new()));
+
+                    ui.label(egui::RichText::new("Passo 3 de 3 — modo de inserção").strong());
+                    ui.separator();
+
+                    let mut new_mode = mode;
+                    ui.radio_value(&mut new_mode, PickerMode::Simple, "Simples — [@citekey]");
+                    ui.add_enabled(
+                        has_excerpt,
+                        egui::RadioButton::new(
+                            new_mode == PickerMode::ExcerptReference,
+                            "Referência do extrato — [@citekey#^extrato-…]",
+                        ),
+                    )
+                    .clicked()
+                    .then(|| new_mode = PickerMode::ExcerptReference);
+                    ui.add_enabled(
+                        has_excerpt,
+                        egui::RadioButton::new(
+                            new_mode == PickerMode::Direct,
+                            "Citação direta — ![@citekey#^extrato-…]",
+                        ),
+                    )
+                    .clicked()
+                    .then(|| new_mode = PickerMode::Direct);
+                    if new_mode != mode {
+                        if let Some(picker) = &mut self.citation.picker {
+                            picker.mode = new_mode;
+                        }
                     }
-                });
+
+                    let mut narrative_value = narrative;
+                    if ui
+                        .checkbox(&mut narrative_value, "Forma narrativa (@citekey solto)")
+                        .changed()
+                    {
+                        if let Some(picker) = &mut self.citation.picker {
+                            picker.narrative = narrative_value;
+                        }
+                    }
+
+                    ui.separator();
+                    ui.label(format!("Prévia: {syntax}"));
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Inserir (Enter)").clicked() {
+                            self.insert_citation_and_close();
+                        }
+                        if ui.button("Voltar (Esc)").clicked() {
+                            if let Some(picker) = &mut self.citation.picker {
+                                picker.back();
+                            }
+                        }
+                        if ui.button("Fechar").clicked() {
+                            self.state.is_citation_open = false;
+                        }
+                    });
+                }
             });
     }
 

@@ -124,6 +124,17 @@ pub struct MobileState {
     pub allowed_collections: Option<Vec<String>>,
     pub all_references: Vec<ReferenceMd>,
     pub citation_selected_index: usize,
+    /// Máquina do picker em três passos do mandu-core (#91): o mobile
+    /// (e a web, que reaproveita este App) só pinta o estado dela.
+    pub citation_picker: Option<mandu_core::citations::CitationPicker>,
+    /// Referências completas do contrato coletadas na abertura.
+    pub full_references: Vec<mandu_core::refs::Reference>,
+    /// Diagnósticos de indexação exibidos ao abrir o picker.
+    pub reference_diagnostics: Vec<mandu_core::refs::ReferenceDiagnostic>,
+    /// Linha selecionada no passo 2 (extratos + "sem extrato" no fim).
+    pub citation_excerpt_selected: usize,
+    /// Espelho editável do campo de página do passo 2.
+    pub citation_page_text: String,
 }
 
 impl MobileState {
@@ -151,6 +162,11 @@ impl MobileState {
             allowed_collections: None,
             all_references: Vec::new(),
             citation_selected_index: 0,
+            citation_picker: None,
+            full_references: Vec::new(),
+            reference_diagnostics: Vec::new(),
+            citation_excerpt_selected: 0,
+            citation_page_text: String::new(),
         };
         state.scan_vault();
         state
@@ -526,18 +542,105 @@ impl MobileState {
                 .and_then(|d| d.list_all_references().ok())
                 .unwrap_or_default();
         }
+
+        // Fontes do picker (#91), iguais às da TUI: referências
+        // completas do contrato (varredura do cofre, com extratos e
+        // diagnósticos) + as que só estão no índice enxuto do banco,
+        // convertidas sem extrato.
+        let notes = Vault::new(&self.vault_path).scan().unwrap_or_default();
+        let index = mandu_core::refs::ReferenceIndex::from_notes(&notes);
+        let mut full = index.references;
+        self.reference_diagnostics = index.diagnostics;
+        let diagnosed = mandu_core::refs::diagnostic_paths(&self.reference_diagnostics);
+        for md in &self.all_references {
+            if diagnosed.contains(&md.note_path) {
+                continue;
+            }
+            if !full.iter().any(|r| r.citekey == md.citekey) {
+                full.push(mandu_core::refs::reference_from_md(md));
+            }
+        }
+        self.full_references = full.clone();
+
+        let mut picker =
+            mandu_core::citations::CitationPicker::new(full, self.allowed_collections.clone());
+        // Padrão do documento (contrato 6.3): página oculta no
+        // frontmatter faz a citação nascer sem página.
+        picker.doc_hides_pages = mandu_core::citations::document_hides_pages(&self.buffer);
+        self.citation_picker = Some(picker);
+
+        if !self.reference_diagnostics.is_empty() {
+            self.status = format!(
+                "Referências: {} diagnóstico(s) de indexação (citekey ausente ou duplicada)",
+                self.reference_diagnostics.len()
+            );
+        }
+
         self.citation_query.clear();
         self.citation_selected_index = 0;
+        self.citation_excerpt_selected = 0;
+        self.citation_page_text.clear();
         self.show_citation_modal = true;
-        self.update_citation_results();
+        self.sync_citation_from_picker();
+    }
+
+    /// Espelha o estado do picker do core nos campos que o modal lê
+    /// (resultados, filtro, coleções). A seleção é preservada pela
+    /// citekey: alternar o filtro reordena a lista, mas não troca a
+    /// referência destacada.
+    fn sync_citation_from_picker(&mut self) {
+        let prev_citekey = self
+            .citation_results
+            .get(self.citation_selected_index)
+            .map(|r| r.citekey.clone());
+        if let Some(picker) = &self.citation_picker {
+            self.citation_results = picker
+                .results
+                .iter()
+                .map(mandu_core::refs::reference_md_from_reference)
+                .collect();
+            self.citation_filter_collections = picker.filter_by_collections;
+            self.allowed_collections = picker.allowed_collections.clone();
+            if let Some(prev) = prev_citekey
+                && let Some(pos) = self.citation_results.iter().position(|r| r.citekey == prev)
+            {
+                self.citation_selected_index = pos;
+                return;
+            }
+            if self.citation_selected_index >= self.citation_results.len() {
+                self.citation_selected_index = 0;
+            }
+        }
     }
 
     pub fn toggle_citation_filter(&mut self) {
+        if self.citation_picker.is_some() {
+            if let Some(picker) = &mut self.citation_picker {
+                picker.toggle_collections_filter();
+            }
+            self.sync_citation_from_picker();
+            return;
+        }
         self.citation_filter_collections = !self.citation_filter_collections;
-        self.update_citation_results();
+        self.update_citation_results_legacy();
     }
 
     pub fn update_citation_results(&mut self) {
+        if self.citation_picker.is_some() {
+            if let Some(picker) = &mut self.citation_picker {
+                picker.query = self.citation_query.clone();
+                picker.refresh_results();
+            }
+            self.sync_citation_from_picker();
+            if self.citation_selected_index >= self.citation_results.len() {
+                self.citation_selected_index = 0;
+            }
+            return;
+        }
+        self.update_citation_results_legacy();
+    }
+
+    fn update_citation_results_legacy(&mut self) {
         let prev_selected_citekey = self
             .citation_results
             .get(self.citation_selected_index)
@@ -601,9 +704,107 @@ impl MobileState {
         self.update_citation_results();
     }
 
-    pub fn insert_citation(&mut self, citekey: &str) {
-        self.buffer.push_str(&format!("@{citekey}"));
-        self.is_dirty = true;
+    /// Passo 1 → 2: confirma a referência `index` dos resultados.
+    pub fn citation_choose_reference(&mut self, index: usize) {
+        if let Some(picker) = &mut self.citation_picker
+            && picker.choose_reference(index).is_ok()
+        {
+            self.citation_selected_index = index;
+            self.citation_excerpt_selected = 0;
+            self.citation_page_text.clear();
+        }
+    }
+
+    /// Passo 2 → 3: escolhe o extrato `index` da referência; o campo
+    /// de página é pré-preenchido com a página dele.
+    pub fn citation_choose_excerpt(&mut self, index: usize) {
+        if let Some(picker) = &mut self.citation_picker
+            && picker.choose_excerpt(index).is_ok()
+        {
+            self.citation_excerpt_selected = index;
+        }
+        self.sync_citation_page_text();
+    }
+
+    /// Passo 2 → 3: opção "sem extrato".
+    pub fn citation_choose_no_excerpt(&mut self) {
+        if let Some(picker) = &mut self.citation_picker {
+            picker.choose_no_excerpt();
+        }
+        self.sync_citation_page_text();
+    }
+
+    /// Edição do campo de página do passo 2: texto vazio limpa a
+    /// página; digitar restaura a página (desfaz o `page=none`).
+    pub fn citation_set_page_text(&mut self, text: &str) {
+        self.citation_page_text = text.to_string();
+        if let Some(picker) = &mut self.citation_picker {
+            picker.page = if text.trim().is_empty() {
+                None
+            } else {
+                Some(text.to_string())
+            };
+            picker.page_removed = false;
+        }
+    }
+
+    /// Remove/restaura a página da citação sendo montada (Ctrl+P).
+    pub fn citation_toggle_page_off(&mut self) {
+        if let Some(picker) = &mut self.citation_picker {
+            picker.toggle_page_off();
+        }
+        self.sync_citation_page_text();
+    }
+
+    fn sync_citation_page_text(&mut self) {
+        self.citation_page_text = self
+            .citation_picker
+            .as_ref()
+            .and_then(|p| p.page.clone())
+            .unwrap_or_default();
+    }
+
+    /// Passo 3: escolhe o modo de inserção.
+    pub fn citation_set_mode(&mut self, mode: mandu_core::citations::PickerMode) {
+        if let Some(picker) = &mut self.citation_picker {
+            picker.mode = mode;
+        }
+    }
+
+    /// Passo 3: alterna a forma narrativa/parentética.
+    pub fn citation_toggle_narrative(&mut self) {
+        if let Some(picker) = &mut self.citation_picker {
+            picker.narrative = !picker.narrative;
+        }
+    }
+
+    /// Esc do picker: volta um passo; no passo 1, fecha o modal.
+    pub fn citation_back(&mut self) {
+        let stayed = self.citation_picker.as_mut().is_some_and(|p| p.back());
+        if !stayed {
+            self.close_citation_picker();
+        }
+    }
+
+    /// A sintaxe que o picker do core monta para a seleção atual
+    /// (prévia do passo 3).
+    #[must_use]
+    pub fn citation_syntax_preview(&self) -> String {
+        self.citation_picker
+            .as_ref()
+            .map_or_else(String::new, |p| p.build_syntax())
+    }
+
+    /// Insere a sintaxe montada pelo picker do core e fecha o modal
+    /// (#91). O editor do mobile não expõe a posição do cursor de
+    /// texto; a inserção segue o ponto que a interface já usa para os
+    /// demais trechos inseridos (fim do buffer).
+    pub fn insert_citation_from_picker(&mut self) {
+        let syntax = self.citation_syntax_preview();
+        if !syntax.is_empty() {
+            self.buffer.push_str(&syntax);
+            self.is_dirty = true;
+        }
         self.show_citation_modal = false;
         self.citation_query.clear();
     }
