@@ -56,11 +56,6 @@ jobs:
         run: |
           mkdir -p "$HOME/.cargo"
           printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$HOME/.cargo/config.toml"
-          TOKEN="${{ secrets.GAMBI_2LP_IN_TOKEN || secrets.GIT_2LP_TOKEN || secrets.LUMEN_REGISTRY_TOKEN || secrets.REGISTRY_TOKEN || secrets.FORGEJO_TOKEN }}"
-          RAW_TOKEN="${TOKEN#Bearer }"
-          if [ -n "$RAW_TOKEN" ]; then
-            printf '[registries.gambi]\ntoken = "%s"\n' "$RAW_TOKEN" > "$HOME/.cargo/credentials.toml"
-          fi
 
       - name: "Cargo check mandu-web"
         run: cargo check -p mandu-web --all-targets
