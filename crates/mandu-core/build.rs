@@ -67,33 +67,33 @@ fn main() {
                 version, target_artifact
             );
 
+            // O artefato e publico no registro da Gambi (verificado em
+            // 2026-12-13, mandu#79): baixar sem token por padrao. Se alguma
+            // variavel de token estiver definida, enviar o header por
+            // compatibilidade; ausencia de token nao e erro.
             let token = env::var("GAMBI_2LP_IN_TOKEN")
                 .or_else(|_| env::var("GIT_2LP_TOKEN"))
                 .or_else(|_| env::var("REGISTRY_TOKEN"))
                 .or_else(|_| env::var("LUMEN_REGISTRY_TOKEN"))
                 .or_else(|_| env::var("FORGEJO_TOKEN"))
-                .unwrap_or_else(|_| {
-                    panic!(
-                        "Token de registro ausente: defina GAMBI_2LP_IN_TOKEN \
-                         (ou GIT_2LP_TOKEN, REGISTRY_TOKEN, LUMEN_REGISTRY_TOKEN, \
-                         FORGEJO_TOKEN) para baixar o artefato estatico do joaju. \
-                         Nao ha fallback hardcoded por seguranca (mandu#74)."
-                    )
-                });
-            let token = token.strip_prefix("Bearer ").unwrap_or(&token).to_string();
+                .ok()
+                .map(|t| t.strip_prefix("Bearer ").unwrap_or(&t).to_string())
+                .filter(|t| !t.is_empty());
 
-            let status = Command::new("curl")
-                .arg("-s")
-                .arg("-f")
-                .arg("--http1.1")
-                .arg("--retry")
-                .arg("3")
-                .arg("-H")
-                .arg(format!("Authorization: token {}", token))
-                .arg("-o")
-                .arg(&dest_lib)
-                .arg(&url)
-                .status();
+            let baixar = |url: &str| {
+                let mut cmd = Command::new("curl");
+                cmd.arg("-s")
+                    .arg("-f")
+                    .arg("--http1.1")
+                    .arg("--retry")
+                    .arg("3");
+                if let Some(token) = &token {
+                    cmd.arg("-H").arg(format!("Authorization: token {token}"));
+                }
+                cmd.arg("-o").arg(&dest_lib).arg(url).status()
+            };
+
+            let status = baixar(&url);
 
             if status.is_err() || !status.unwrap().success() || !dest_lib.exists() {
                 // Fallback estrito para versao canonica sem metadata se o primario falhar
@@ -101,25 +101,14 @@ fn main() {
                     "https://gambi.2lp.in/api/packages/lumen/generic/joaju-static/{}/{}",
                     JOAJU_STATIC_FALLBACK_VERSION, target_artifact
                 );
-                let fallback_status = Command::new("curl")
-                    .arg("-s")
-                    .arg("-f")
-                    .arg("--http1.1")
-                    .arg("--retry")
-                    .arg("3")
-                    .arg("-H")
-                    .arg(format!("Authorization: token {}", token))
-                    .arg("-o")
-                    .arg(&dest_lib)
-                    .arg(&fallback_url)
-                    .status();
+                let fallback_status = baixar(&fallback_url);
 
                 if fallback_status.is_err()
                     || !fallback_status.unwrap().success()
                     || !dest_lib.exists()
                 {
                     panic!(
-                        "Falha ao baixar artefato estático joaju ({}) de {} (e fallback {}). Verifique conectividade e credenciais.",
+                        "Falha ao baixar artefato estático joaju ({}) de {} (e fallback {}). Verifique a conectividade.",
                         target_artifact, url, JOAJU_STATIC_FALLBACK_VERSION
                     );
                 }
