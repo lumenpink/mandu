@@ -64,10 +64,35 @@ impl Default for UpdateConfig {
 }
 
 /// Configurações de referências bibliográficas do cofre.
+///
+/// Contrato v1 (#83): `references.dir` é **lista** de diretórios — uma
+/// base real pode ter referências em mais de um lugar. No TOML aceita
+/// lista (`dir = ["refs", "bibliografia"]`) ou string única legada
+/// (`dir = "bibliografia"`, que vira lista de um). Sem configuração, a
+/// lista é vazia e quem consome usa o padrão do contrato, `refs/`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct ReferencesConfig {
-    #[serde(default)]
-    pub dir: Option<String>,
+    #[serde(default, deserialize_with = "de_reference_dirs")]
+    pub dir: Vec<String>,
+}
+
+/// Desserializa `references.dir` aceitando string única ou lista de
+/// strings, sempre devolvendo a lista.
+fn de_reference_dirs<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    match Option::<OneOrMany>::deserialize(deserializer)? {
+        Some(OneOrMany::One(s)) => Ok(vec![s]),
+        Some(OneOrMany::Many(list)) => Ok(list),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// Configuração do storage Mocambo via WebDAV (#57), seção `[mocambo]`.

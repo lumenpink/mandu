@@ -16,7 +16,7 @@ dir = "bibliografia"
     assert_eq!(
         config.references,
         ReferencesConfig {
-            dir: Some("bibliografia".to_string())
+            dir: vec!["bibliografia".to_string()]
         }
     );
 }
@@ -27,7 +27,7 @@ fn test_mandu_config_references_default_none() {
 default_vault = "/tmp/meu_cofre"
 "#;
     let config: ManduConfig = toml::from_str(toml_str).expect("Falha ao desserializar toml");
-    assert_eq!(config.references.dir, None);
+    assert!(config.references.dir.is_empty());
 }
 
 #[test]

@@ -37,6 +37,14 @@ pub struct CitationModalState {
     pub all_references: Vec<mandu_core::refs::ReferenceMd>,
     pub allowed_collections: Option<Vec<String>>,
     pub filter_by_collections: bool,
+    /// Picker em três passos do contrato v1 (#83, seção 8): a máquina de
+    /// estado mora no core; o modal só pinta e traduz tecla.
+    pub picker: Option<mandu_core::citations::CitationPicker>,
+    /// Item selecionado no passo 2: `0..extratos` ou `extratos.len()`
+    /// para a opção "sem extrato".
+    pub excerpt_selected: usize,
+    /// No passo 2, o foco está no campo de página (Tab alterna).
+    pub page_focus: bool,
 }
 
 pub struct TuiApp<'a> {
@@ -76,6 +84,12 @@ pub struct TuiApp<'a> {
     /// Grade de planilhas (#61): presente quando o documento aberto é
     /// XLSX/CSV; a tela e as teclas vão para ela.
     pub planilha: Option<PlanilhaEditor>,
+    /// Referências completas do contrato v1 (#83) das notas varridas,
+    /// com extratos: fonte do picker em três passos.
+    pub full_references: Vec<mandu_core::refs::Reference>,
+    /// Diagnósticos de indexação de referências (citekey ausente ou
+    /// duplicada): barulhentos por contrato, vão para o status.
+    pub reference_diagnostics: Vec<mandu_core::refs::ReferenceDiagnostic>,
 }
 
 impl Default for TuiApp<'_> {
@@ -100,12 +114,17 @@ impl TuiApp<'_> {
         let db = ManduDb::open_in_memory().ok();
 
         let cfg = ManduConfig::load_hierarchical(vault_path.as_deref());
-        let custom_refs_dir = cfg.references.dir.as_deref();
+        let custom_refs_dirs = cfg.references.dir.clone();
 
+        let mut full_references = Vec::new();
+        let mut reference_diagnostics = Vec::new();
         if let Some(ref v_path) = vault_path {
             if v_path.is_dir() {
                 let vault = Vault::new(v_path);
                 if let Ok(notes) = vault.scan() {
+                    let index = mandu_core::refs::ReferenceIndex::from_notes(&notes);
+                    full_references = index.references;
+                    reference_diagnostics = index.diagnostics;
                     for note in &notes {
                         all_items.push(SearchItem {
                             path: note.path.clone(),
@@ -114,9 +133,9 @@ impl TuiApp<'_> {
                         if let Some(ref d) = db {
                             let _ = d.index_note(note);
                             if let Some(r) =
-                                mandu_core::refs::extract_reference_from_note_with_custom_dir(
+                                mandu_core::refs::extract_reference_from_note_with_custom_dirs(
                                     note,
-                                    custom_refs_dir,
+                                    &custom_refs_dirs,
                                 )
                             {
                                 let _ = d.index_reference(&r);
@@ -222,6 +241,8 @@ impl TuiApp<'_> {
             session,
             last_conflict: None,
             planilha,
+            full_references,
+            reference_diagnostics,
         }
     }
 
@@ -627,13 +648,276 @@ impl TuiApp<'_> {
                 .as_ref()
                 .and_then(|d| d.list_all_references().ok())
                 .unwrap_or_default();
+
+            // Fontes do picker: referências completas do contrato
+            // (varredura, com extratos) + as que só estão no índice
+            // enxuto do banco, convertidas sem extrato.
+            let mut full = self.full_references.clone();
+            for md in &self.citation.all_references {
+                if !full.iter().any(|r| r.citekey == md.citekey) {
+                    full.push(reference_from_md(md));
+                }
+            }
+            self.citation.picker = Some(mandu_core::citations::CitationPicker::new(
+                full,
+                self.citation.allowed_collections.clone(),
+            ));
             self.citation.query.clear();
             self.citation.selected_index = 0;
-            self.update_citation_results();
+            self.citation.excerpt_selected = 0;
+            self.citation.page_focus = false;
+            self.sync_citation_from_picker();
+
+            if !self.reference_diagnostics.is_empty() {
+                self.status_message = Some(format!(
+                    "Referências: {} diagnóstico(s) de indexação (citekey ausente ou duplicada)",
+                    self.reference_diagnostics.len()
+                ));
+            }
         }
     }
 
+    /// Espelha o estado do picker do core nos campos do modal que a
+    /// renderização e os testes leem (resultados, filtro, coleções).
+    fn sync_citation_from_picker(&mut self) {
+        if let Some(picker) = &self.citation.picker {
+            self.citation.results = picker
+                .results
+                .iter()
+                .map(reference_md_from_reference)
+                .collect();
+            self.citation.filter_by_collections = picker.filter_by_collections;
+            self.citation.allowed_collections = picker.allowed_collections.clone();
+            if self.citation.selected_index >= self.citation.results.len() {
+                self.citation.selected_index = 0;
+            }
+        }
+    }
+
+    /// Insere a sintaxe montada pelo picker na posição do cursor e
+    /// fecha o modal (contrato seção 8: a inserção marca a nota como
+    /// modificada e o salvamento normal/autosave cuida do resto).
+    fn insert_citation_and_close(&mut self) {
+        if let Some(picker) = &self.citation.picker {
+            let syntax = picker.build_syntax();
+            if !syntax.is_empty() {
+                self.editor.textarea.insert_str(syntax);
+                self.is_dirty = true;
+                self.last_edit_time = Some(std::time::Instant::now());
+                self.autosave_feedback_until = None;
+            }
+        }
+        self.is_citation_open = false;
+        self.citation.query.clear();
+    }
+
+    fn citation_excerpt_count(&self) -> usize {
+        self.citation
+            .picker
+            .as_ref()
+            .and_then(|p| p.current_reference())
+            .map_or(0, |r| r.excerpts.len())
+    }
+
+    /// Teclas do modal de citação, seguindo a tabela da seção 8 do
+    /// contrato: Enter avança/confirma, Shift+Enter insere no modo
+    /// direto, Tab alterna coleções (passo 1) ou vai ao campo de página
+    /// (passo 2), Ctrl+P remove/restaura a página, Esc volta um passo.
+    fn handle_citation_key(&mut self, key: KeyEvent) -> bool {
+        use mandu_core::citations::{PickerMode, PickerStep};
+
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('p') | KeyCode::Char('P'))
+        {
+            if let Some(picker) = &mut self.citation.picker {
+                picker.toggle_page_off();
+            }
+            return true;
+        }
+
+        let step = self.citation.picker.as_ref().map(|p| p.step);
+        match step {
+            Some(PickerStep::Reference) => match key.code {
+                KeyCode::Esc => {
+                    self.is_citation_open = false;
+                    self.citation.query.clear();
+                }
+                KeyCode::Tab => {
+                    if let Some(picker) = &mut self.citation.picker {
+                        picker.toggle_collections_filter();
+                    }
+                    self.sync_citation_from_picker();
+                }
+                KeyCode::Up => {
+                    self.citation.selected_index = self.citation.selected_index.saturating_sub(1);
+                }
+                KeyCode::Down => {
+                    if !self.citation.results.is_empty()
+                        && self.citation.selected_index + 1 < self.citation.results.len()
+                    {
+                        self.citation.selected_index += 1;
+                    }
+                }
+                KeyCode::Enter => {
+                    let idx = self.citation.selected_index;
+                    if !self.citation.results.is_empty() {
+                        if let Some(picker) = &mut self.citation.picker {
+                            if picker.choose_reference(idx).is_ok() {
+                                self.citation.excerpt_selected = 0;
+                                self.citation.page_focus = false;
+                            }
+                        }
+                    }
+                }
+                KeyCode::Backspace => {
+                    self.citation.query.pop();
+                    self.update_citation_results();
+                }
+                KeyCode::Char(c)
+                    if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
+                {
+                    self.citation.query.push(c);
+                    self.update_citation_results();
+                }
+                _ => {}
+            },
+            Some(PickerStep::ExcerptPage) => {
+                let count = self.citation_excerpt_count();
+                match key.code {
+                    KeyCode::Esc => {
+                        if let Some(picker) = &mut self.citation.picker {
+                            picker.back();
+                        }
+                        self.citation.page_focus = false;
+                    }
+                    KeyCode::Tab => {
+                        self.citation.page_focus = !self.citation.page_focus;
+                    }
+                    KeyCode::Up if !self.citation.page_focus => {
+                        self.citation.excerpt_selected =
+                            self.citation.excerpt_selected.saturating_sub(1);
+                    }
+                    KeyCode::Down if !self.citation.page_focus => {
+                        if self.citation.excerpt_selected < count {
+                            self.citation.excerpt_selected += 1;
+                        }
+                    }
+                    KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                        if self.citation.excerpt_selected < count {
+                            if let Some(picker) = &mut self.citation.picker {
+                                let _ = picker.choose_excerpt(self.citation.excerpt_selected);
+                                picker.mode = PickerMode::Direct;
+                            }
+                            self.insert_citation_and_close();
+                        }
+                    }
+                    KeyCode::Enter => {
+                        let sel = self.citation.excerpt_selected;
+                        if let Some(picker) = &mut self.citation.picker {
+                            if sel < count {
+                                let _ = picker.choose_excerpt(sel);
+                            } else {
+                                picker.choose_no_excerpt();
+                            }
+                        }
+                        self.citation.page_focus = false;
+                    }
+                    KeyCode::Backspace if self.citation.page_focus => {
+                        if let Some(picker) = &mut self.citation.picker {
+                            let mut page = picker.page.clone().unwrap_or_default();
+                            page.pop();
+                            picker.page = if page.is_empty() { None } else { Some(page) };
+                            picker.page_removed = false;
+                        }
+                    }
+                    KeyCode::Char(c)
+                        if self.citation.page_focus
+                            && (key.modifiers.is_empty()
+                                || key.modifiers == KeyModifiers::SHIFT) =>
+                    {
+                        if let Some(picker) = &mut self.citation.picker {
+                            let mut page = picker.page.clone().unwrap_or_default();
+                            page.push(c);
+                            picker.page = Some(page);
+                            picker.page_removed = false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some(PickerStep::Mode) => match key.code {
+                KeyCode::Esc => {
+                    if let Some(picker) = &mut self.citation.picker {
+                        picker.back();
+                    }
+                }
+                KeyCode::Tab => {
+                    if let Some(picker) = &mut self.citation.picker {
+                        picker.narrative = !picker.narrative;
+                    }
+                }
+                KeyCode::Up | KeyCode::Down => {
+                    let has_excerpt = self
+                        .citation
+                        .picker
+                        .as_ref()
+                        .and_then(|p| p.current_excerpt())
+                        .is_some();
+                    if let Some(picker) = &mut self.citation.picker {
+                        picker.mode = match (picker.mode, has_excerpt) {
+                            (PickerMode::Simple, true) => PickerMode::ExcerptReference,
+                            (PickerMode::ExcerptReference, true) => PickerMode::Direct,
+                            (PickerMode::Direct, true) => PickerMode::Simple,
+                            _ => PickerMode::Simple,
+                        };
+                    }
+                }
+                KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                    let has_excerpt = self
+                        .citation
+                        .picker
+                        .as_ref()
+                        .and_then(|p| p.current_excerpt())
+                        .is_some();
+                    if has_excerpt {
+                        if let Some(picker) = &mut self.citation.picker {
+                            picker.mode = PickerMode::Direct;
+                        }
+                        self.insert_citation_and_close();
+                    }
+                }
+                KeyCode::Enter => {
+                    self.insert_citation_and_close();
+                }
+                _ => {}
+            },
+            None => {
+                if key.code == KeyCode::Esc {
+                    self.is_citation_open = false;
+                    self.citation.query.clear();
+                }
+            }
+        }
+        true
+    }
+
     pub fn update_citation_results(&mut self) {
+        if self.citation.picker.is_some() {
+            if let Some(picker) = &mut self.citation.picker {
+                picker.query = self.citation.query.clone();
+                picker.filter_by_collections = self.citation.filter_by_collections;
+                picker.refresh_results();
+            }
+            self.sync_citation_from_picker();
+            if self.citation.selected_index >= self.citation.results.len() {
+                self.citation.selected_index = 0;
+            }
+            return;
+        }
+        self.update_citation_results_legacy();
+    }
+
+    fn update_citation_results_legacy(&mut self) {
         let base_refs: Vec<mandu_core::refs::ReferenceMd> = if self.citation.filter_by_collections {
             if let Some(ref allowed) = self.citation.allowed_collections {
                 self.citation
@@ -915,55 +1199,7 @@ impl TuiApp<'_> {
         }
 
         if self.is_citation_open {
-            match key.code {
-                KeyCode::Esc => {
-                    self.is_citation_open = false;
-                    self.citation.query.clear();
-                    return true;
-                }
-                KeyCode::Tab => {
-                    if self.citation.allowed_collections.is_some() {
-                        self.citation.filter_by_collections = !self.citation.filter_by_collections;
-                        self.update_citation_results();
-                    }
-                    return true;
-                }
-                KeyCode::Up => {
-                    self.citation.selected_index = self.citation.selected_index.saturating_sub(1);
-                    return true;
-                }
-                KeyCode::Down => {
-                    if !self.citation.results.is_empty()
-                        && self.citation.selected_index + 1 < self.citation.results.len()
-                    {
-                        self.citation.selected_index += 1;
-                    }
-                    return true;
-                }
-                KeyCode::Enter => {
-                    if let Some(r) = self.citation.results.get(self.citation.selected_index) {
-                        let citekey = r.citekey.clone();
-                        self.editor.textarea.insert_str(format!("@{citekey}"));
-                        self.is_dirty = true;
-                        self.is_citation_open = false;
-                        self.citation.query.clear();
-                    }
-                    return true;
-                }
-                KeyCode::Backspace => {
-                    self.citation.query.pop();
-                    self.update_citation_results();
-                    return true;
-                }
-                KeyCode::Char(c)
-                    if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
-                {
-                    self.citation.query.push(c);
-                    self.update_citation_results();
-                    return true;
-                }
-                _ => return true,
-            }
+            return self.handle_citation_key(key);
         }
 
         if self.is_search_open {
@@ -1152,6 +1388,53 @@ impl TuiApp<'_> {
             self.mode.label()
         )
     }
+}
+
+/// Converte a referência completa do contrato para o modelo enxuto
+/// do índice (`ReferenceMd`), para renderização e compatibilidade.
+fn reference_md_from_reference(r: &mandu_core::refs::Reference) -> mandu_core::refs::ReferenceMd {
+    let authors = r
+        .authors
+        .iter()
+        .map(mandu_core::refs::AuthorName::display)
+        .collect::<Vec<_>>()
+        .join("; ");
+    mandu_core::refs::ReferenceMd {
+        citekey: r.citekey.clone(),
+        note_path: r.note_path.clone(),
+        doi: r.doi.clone(),
+        title: r.title.clone(),
+        authors_json: if authors.is_empty() {
+            None
+        } else {
+            Some(authors)
+        },
+        year: r.year,
+        csl_yaml: r.raw_frontmatter_json.clone(),
+        collections: r.collections.clone(),
+    }
+}
+
+/// Converte o modelo enxuto do índice para a referência do contrato
+/// (sem extratos: o índice enxuto não os guarda).
+fn reference_from_md(md: &mandu_core::refs::ReferenceMd) -> mandu_core::refs::Reference {
+    let mut reference = mandu_core::refs::Reference {
+        citekey: md.citekey.clone(),
+        title: md.title.clone(),
+        year: md.year,
+        doi: md.doi.clone(),
+        collections: md.collections.clone(),
+        note_path: md.note_path.clone(),
+        raw_frontmatter_json: md.csl_yaml.clone(),
+        ..Default::default()
+    };
+    if let Some(authors) = &md.authors_json {
+        reference.authors = vec![mandu_core::refs::AuthorName {
+            literal: Some(authors.clone()),
+            ..Default::default()
+        }];
+    }
+    reference
 }
 
 /// Lê o `nome.schema.toml` ao lado do CSV pelo storage da casca e entrega

@@ -182,14 +182,14 @@ impl MobileState {
         let db_ref = None;
 
         let cfg = mandu_core::config::ManduConfig::load_hierarchical(Some(&self.vault_path));
-        let custom_refs_dir = cfg.references.dir.as_deref();
+        let custom_refs_dirs = cfg.references.dir.clone();
 
         Self::scan_dir_recursive(
             &self.vault_path,
             &self.vault_path,
             &mut self.notes,
             db_ref,
-            custom_refs_dir,
+            &custom_refs_dirs,
         );
         self.notes.sort_by(|a, b| a.title.cmp(&b.title));
 
@@ -205,13 +205,13 @@ impl MobileState {
         dir: &Path,
         notes: &mut Vec<NoteEntry>,
         db: Option<&SharedDb>,
-        custom_refs_dir: Option<&str>,
+        custom_refs_dirs: &[String],
     ) {
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
                 if p.is_dir() {
-                    Self::scan_dir_recursive(root, &p, notes, db, custom_refs_dir);
+                    Self::scan_dir_recursive(root, &p, notes, db, custom_refs_dirs);
                 } else if p.is_file() && p.extension().map(|e| e == "md").unwrap_or(false) {
                     let relative_path = p
                         .strip_prefix(root)
@@ -235,9 +235,9 @@ impl MobileState {
                         let note = Vault::parse_note_content(&p, &content);
                         let _ = d.index_note(&note);
                         if let Some(r) =
-                            mandu_core::refs::extract_reference_from_note_with_custom_dir(
+                            mandu_core::refs::extract_reference_from_note_with_custom_dirs(
                                 &note,
-                                custom_refs_dir,
+                                custom_refs_dirs,
                             )
                         {
                             let _ = d.index_reference(&r);
@@ -260,13 +260,13 @@ impl MobileState {
         dir: &Path,
         notes: &mut Vec<NoteEntry>,
         db: Option<&()>,
-        custom_refs_dir: Option<&str>,
+        custom_refs_dirs: &[String],
     ) {
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
                 if p.is_dir() {
-                    Self::scan_dir_recursive(root, &p, notes, db, custom_refs_dir);
+                    Self::scan_dir_recursive(root, &p, notes, db, custom_refs_dirs);
                 } else if p.is_file() && p.extension().map(|e| e == "md").unwrap_or(false) {
                     let relative_path = p
                         .strip_prefix(root)
