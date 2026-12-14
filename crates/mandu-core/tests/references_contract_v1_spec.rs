@@ -211,7 +211,7 @@ fn precedencia_de_pagina_secao63() {
     // Padrão: página do extrato.
     let cit = parse_citations(
         "[@silvaEducacaoPopular2024#^extrato-EFGH5678]",
-        &[r.citekey.clone()],
+        std::slice::from_ref(&r.citekey),
     );
     assert_eq!(
         resolve_page(false, &cit[0], Some(ex)).as_deref(),
@@ -222,7 +222,7 @@ fn precedencia_de_pagina_secao63() {
     // page=auto reativa mesmo com documento desligado.
     let auto = parse_citations(
         "[@silvaEducacaoPopular2024#^extrato-EFGH5678, page=auto]",
-        &[r.citekey.clone()],
+        std::slice::from_ref(&r.citekey),
     );
     assert_eq!(
         resolve_page(true, &auto[0], Some(ex)).as_deref(),
@@ -231,7 +231,7 @@ fn precedencia_de_pagina_secao63() {
     // Valor arbitrário sempre vence.
     let arb = parse_citations(
         "[@silvaEducacaoPopular2024#^extrato-EFGH5678, page=137]",
-        &[r.citekey.clone()],
+        std::slice::from_ref(&r.citekey),
     );
     assert_eq!(
         resolve_page(false, &arb[0], Some(ex)).as_deref(),
