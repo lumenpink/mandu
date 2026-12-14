@@ -660,6 +660,81 @@ impl ReferenceIndex {
     }
 }
 
+/// Caminhos de todas as notas com diagnóstico de indexação. Serve
+/// para a montagem do picker: nota diagnosticada pelo contrato
+/// (citekey ausente, `zotero_key` ausente ou citekey duplicada) não
+/// volta ao picker pelo índice enxuto legado, que inventaria uma
+/// citekey pelo nome do arquivo — o contrato proíbe chave inventada
+/// (1.3); ela aparece só como diagnóstico.
+#[must_use]
+pub fn diagnostic_paths(diagnostics: &[ReferenceDiagnostic]) -> std::collections::HashSet<String> {
+    let mut paths = std::collections::HashSet::new();
+    for diagnostic in diagnostics {
+        match diagnostic {
+            ReferenceDiagnostic::MissingCitekey { path }
+            | ReferenceDiagnostic::MissingZoteroKey { path, .. } => {
+                paths.insert(path.clone());
+            }
+            ReferenceDiagnostic::DuplicateCitekey { paths: ps, .. } => {
+                paths.extend(ps.iter().cloned());
+            }
+        }
+    }
+    paths
+}
+
+/// Converte a referência completa do contrato para o modelo enxuto
+/// do índice (`ReferenceMd`), para renderização e compatibilidade.
+/// Compartilhada por todas as interfaces que espelham o estado do
+/// picker do core nos seus modelos de lista.
+#[must_use]
+pub fn reference_md_from_reference(r: &Reference) -> ReferenceMd {
+    let authors = r
+        .authors
+        .iter()
+        .map(AuthorName::display)
+        .collect::<Vec<_>>()
+        .join("; ");
+    ReferenceMd {
+        citekey: r.citekey.clone(),
+        note_path: r.note_path.clone(),
+        doi: r.doi.clone(),
+        title: r.title.clone(),
+        authors_json: if authors.is_empty() {
+            None
+        } else {
+            Some(authors)
+        },
+        year: r.year,
+        csl_yaml: r.raw_frontmatter_json.clone(),
+        collections: r.collections.clone(),
+    }
+}
+
+/// Converte o modelo enxuto do índice para a referência do contrato
+/// (sem extratos: o índice enxuto não os guarda). Serve para as
+/// referências que só estão no banco entrarem no picker do core.
+#[must_use]
+pub fn reference_from_md(md: &ReferenceMd) -> Reference {
+    let mut reference = Reference {
+        citekey: md.citekey.clone(),
+        title: md.title.clone(),
+        year: md.year,
+        doi: md.doi.clone(),
+        collections: md.collections.clone(),
+        note_path: md.note_path.clone(),
+        raw_frontmatter_json: md.csl_yaml.clone(),
+        ..Default::default()
+    };
+    if let Some(authors) = &md.authors_json {
+        reference.authors = vec![AuthorName {
+            literal: Some(authors.clone()),
+            ..Default::default()
+        }];
+    }
+    reference
+}
+
 /// Como [`extract_reference_from_note_with_custom_dir`], aceitando a
 /// lista de diretórios do contrato v1 (`references.dir` virou lista).
 #[must_use]

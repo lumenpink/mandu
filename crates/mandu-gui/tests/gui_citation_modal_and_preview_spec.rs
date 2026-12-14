@@ -95,26 +95,44 @@ Redigindo introdução:
     );
     assert_eq!(app.citation.results.len(), 2);
 
-    // 4. Pressionar Enter para inserir citação no buffer
-    let input_enter = RawInput {
-        events: vec![Event::Key {
-            key: Key::Enter,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        }],
-        ..Default::default()
+    // 4. Enter avança pelos passos do picker do core (#91):
+    // referência -> página/extrato -> modo -> insere e fecha.
+    let press_enter = |app: &mut ManduApp| {
+        let input_enter = RawInput {
+            events: vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        ctx.begin_pass(input_enter);
+        app.handle_shortcuts(&ctx);
+        let _ = ctx.end_pass();
     };
-    ctx.begin_pass(input_enter);
-    app.handle_shortcuts(&ctx);
-    let _ = ctx.end_pass();
 
-    assert!(!app.state.is_citation_open, "Enter deve fechar o modal");
+    press_enter(&mut app);
+    assert!(
+        app.state.is_citation_open,
+        "Primeiro Enter só escolhe a referência e avança ao passo 2"
+    );
+    press_enter(&mut app);
+    assert!(
+        app.state.is_citation_open,
+        "Segundo Enter confirma 'sem extrato' e avança ao passo 3"
+    );
+    press_enter(&mut app);
+
+    assert!(
+        !app.state.is_citation_open,
+        "Terceiro Enter insere e fecha o modal"
+    );
     assert!(app.is_dirty, "Buffer deve estar marcado como dirty");
     assert!(
-        app.state.buffer.contains("@silva2024"),
-        "Buffer deve conter a citação inserida: {}",
+        app.state.buffer.contains("[@silva2024]"),
+        "Buffer deve conter a sintaxe do contrato inserida: {}",
         app.state.buffer
     );
 }
@@ -327,4 +345,92 @@ Nota em bibliografia.
     assert_eq!(app.citation.results.len(), 1);
     assert_eq!(app.citation.results[0].citekey, "olivier2024");
     assert_eq!(app.citation.results[0].title, "Teoria da Complexidade");
+}
+
+#[test]
+fn test_gui_citation_picker_contrato_extrato_e_diagnosticos() {
+    let dir = tempdir().expect("tempdir");
+    let vault_path = dir.path().to_path_buf();
+
+    let refs_dir = vault_path.join("refs");
+    fs::create_dir_all(&refs_dir).expect("create refs");
+    let ref_content = r#"---
+type: reference
+referencia_contrato: 1
+citekey: silvaEducacaoPopular2024
+zotero_key: ABCD1234
+title: Educação popular e território
+authors:
+  - family: Silva
+    given: João Pedro
+year: 2024
+collections:
+  - Pesquisa/Educação
+---
+
+# Educação popular e território
+
+## Extratos
+
+> [!quote]+ Extrato · p. 42 · cor: amarelo · [abrir no PDF](zotero://open-pdf/library/items/WXYZ9876?page=43)
+> O território não é cenário da prática educativa, é parte dela.
+^extrato-EFGH5678
+"#;
+    fs::write(refs_dir.join("silvaEducacaoPopular2024.md"), ref_content).expect("write ref");
+    // Nota inválida pelo contrato (type: reference sem citekey):
+    // tem de aparecer só como diagnóstico, nunca como referência
+    // citável com chave inventada pelo índice enxuto legado.
+    fs::write(
+        refs_dir.join("quebrada.md"),
+        "---\ntype: reference\ntitle: Referência quebrada\n---\nSem citekey.\n",
+    )
+    .expect("write broken ref");
+
+    let note_path = vault_path.join("artigo.md");
+    fs::write(&note_path, "Texto: ").expect("write note");
+
+    let mut app = ManduApp::new_with_vault(Some(vault_path), Some(note_path));
+    let ctx = Context::default();
+
+    let press = |app: &mut ManduApp, key: Key, modifiers: Modifiers| {
+        let input = RawInput {
+            events: vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        ctx.begin_pass(input);
+        app.handle_shortcuts(&ctx);
+        let _ = ctx.end_pass();
+    };
+
+    // Abre o picker: a referência do contrato entra pela varredura e a
+    // quebrada aparece como diagnóstico visível.
+    press(&mut app, Key::R, Modifiers::COMMAND);
+    assert!(app.state.is_citation_open);
+    assert_eq!(app.citation.diagnostics.len(), 1);
+    assert_eq!(app.citation.results.len(), 1);
+    assert_eq!(app.citation.results[0].citekey, "silvaEducacaoPopular2024");
+
+    // Enter: escolhe a referência; Enter: escolhe o extrato;
+    // Enter: insere no modo referência do extrato e fecha.
+    press(&mut app, Key::Enter, Modifiers::NONE);
+    assert!(app.state.is_citation_open);
+    press(&mut app, Key::Enter, Modifiers::NONE);
+    assert!(app.state.is_citation_open);
+    press(&mut app, Key::Enter, Modifiers::NONE);
+
+    assert!(!app.state.is_citation_open, "Terceiro Enter insere e fecha");
+    assert!(app.is_dirty);
+    assert!(
+        app.state
+            .buffer
+            .contains("[@silvaEducacaoPopular2024#^extrato-EFGH5678]"),
+        "Buffer deve conter a sintaxe do contrato: {}",
+        app.state.buffer
+    );
 }

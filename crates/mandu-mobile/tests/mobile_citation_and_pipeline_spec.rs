@@ -75,16 +75,23 @@ Redigindo introdução no celular:
     );
     assert_eq!(state.citation_results.len(), 2);
 
-    // 3. Inserir citação
-    state.insert_citation("silva2024");
+    // 3. Inserir citação pelo fluxo do picker do core (#91):
+    // referência -> sem extrato -> insere a sintaxe do contrato.
+    state.toggle_citation_filter();
+    assert!(state.citation_filter_collections);
+    assert_eq!(state.citation_results.len(), 1);
+    state.citation_choose_reference(0);
+    state.citation_choose_no_excerpt();
+    assert_eq!(state.citation_syntax_preview(), "[@silva2024]");
+    state.insert_citation_from_picker();
     assert!(
         !state.show_citation_modal,
         "Modal deve fechar após inserção"
     );
     assert!(state.is_dirty, "Estado deve marcar buffer como dirty");
     assert!(
-        state.buffer.contains("@silva2024"),
-        "Buffer deve conter a citação: {}",
+        state.buffer.contains("[@silva2024]"),
+        "Buffer deve conter a sintaxe do contrato: {}",
         state.buffer
     );
 }
@@ -280,4 +287,127 @@ Nota em diretório customizado.
     assert_eq!(state.citation_results.len(), 1);
     assert_eq!(state.citation_results[0].citekey, "olivier2024");
     assert_eq!(state.citation_results[0].title, "Teoria da Complexidade");
+}
+
+const REF_CONTRATO_MOBILE: &str = r#"---
+type: reference
+referencia_contrato: 1
+citekey: silvaEducacaoPopular2024
+zotero_key: ABCD1234
+title: Educação popular e território
+authors:
+  - family: Silva
+    given: João Pedro
+year: 2024
+collections:
+  - Pesquisa/Educação
+---
+
+# Educação popular e território
+
+## Extratos
+
+> [!quote]+ Extrato · p. 42 · cor: amarelo · [abrir no PDF](zotero://open-pdf/library/items/WXYZ9876?page=43)
+> O território não é cenário da prática educativa, é parte dela.
+^extrato-EFGH5678
+"#;
+
+fn monta_vault_com_referencia(dir: &std::path::Path, artigo: &str) {
+    let refs_dir = dir.join("refs");
+    fs::create_dir_all(&refs_dir).expect("create refs");
+    fs::write(
+        refs_dir.join("silvaEducacaoPopular2024.md"),
+        REF_CONTRATO_MOBILE,
+    )
+    .expect("write ref");
+    // Nota inválida pelo contrato (type: reference sem citekey):
+    // tem de aparecer só como diagnóstico, nunca como referência
+    // citável com chave inventada pelo índice enxuto legado.
+    fs::write(
+        refs_dir.join("quebrada.md"),
+        "---\ntype: reference\ntitle: Referência quebrada\n---\nSem citekey.\n",
+    )
+    .expect("write broken ref");
+    fs::write(dir.join("artigo.md"), artigo).expect("write note");
+}
+
+#[test]
+fn test_mobile_picker_contrato_extrato_direto_e_diagnosticos() {
+    let dir = tempdir().expect("tempdir");
+    let vault_path = dir.path().to_path_buf();
+    monta_vault_com_referencia(
+        &vault_path,
+        "---\ntitle: \"A artigo de teste\"\n---\nTexto: ",
+    );
+
+    let mut state = MobileState::new(&vault_path);
+    state.open_citation_picker();
+
+    assert!(state.show_citation_modal);
+    // A referência quebrada vira diagnóstico visível, nunca some.
+    assert_eq!(state.reference_diagnostics.len(), 1);
+    assert!(
+        state.status.contains("diagnóstico"),
+        "Status deve reportar o diagnóstico: {}",
+        state.status
+    );
+    assert_eq!(state.citation_results.len(), 1);
+    assert_eq!(
+        state.citation_results[0].citekey,
+        "silvaEducacaoPopular2024"
+    );
+
+    // Passo 2: extrato com a página pré-preenchida.
+    state.citation_choose_reference(0);
+    state.citation_choose_excerpt(0);
+    assert_eq!(state.citation_page_text, "42");
+    assert_eq!(
+        state.citation_syntax_preview(),
+        "[@silvaEducacaoPopular2024#^extrato-EFGH5678]"
+    );
+
+    // Passo 3: modo direto e inserção da sintaxe do contrato.
+    state.citation_set_mode(mandu_core::citations::PickerMode::Direct);
+    assert_eq!(
+        state.citation_syntax_preview(),
+        "![@silvaEducacaoPopular2024#^extrato-EFGH5678]"
+    );
+    state.insert_citation_from_picker();
+    assert!(!state.show_citation_modal);
+    assert!(state.is_dirty);
+    assert!(
+        state
+            .buffer
+            .contains("![@silvaEducacaoPopular2024#^extrato-EFGH5678]"),
+        "Buffer deve conter a citação direta: {}",
+        state.buffer
+    );
+}
+
+#[test]
+fn test_mobile_picker_pagina_oculta_do_documento() {
+    let dir = tempdir().expect("tempdir");
+    let vault_path = dir.path().to_path_buf();
+    monta_vault_com_referencia(
+        &vault_path,
+        "---\ntitle: \"A artigo sem páginas\"\nreferencias:\n  pagina: ocultar\n---\nTexto: ",
+    );
+
+    let mut state = MobileState::new(&vault_path);
+    state.open_citation_picker();
+    state.citation_choose_reference(0);
+    state.citation_choose_excerpt(0);
+
+    // Padrão do documento (contrato 6.3): nasce sem página.
+    assert_eq!(
+        state.citation_syntax_preview(),
+        "[@silvaEducacaoPopular2024#^extrato-EFGH5678, page=none]"
+    );
+
+    // Restaurar a página reativa com page=auto.
+    state.citation_toggle_page_off();
+    assert_eq!(
+        state.citation_syntax_preview(),
+        "[@silvaEducacaoPopular2024#^extrato-EFGH5678, page=auto]"
+    );
 }

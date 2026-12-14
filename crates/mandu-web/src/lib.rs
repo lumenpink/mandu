@@ -87,7 +87,11 @@ fn urlencoding(s: &str) -> String {
         .replace('?', "%3F")
 }
 
-/// Componente raiz da aplicação web do Mandu
+/// Componente raiz da aplicação web do Mandu.
+///
+/// A web reaproveita o `App` do mobile: o modal de citação dela é o
+/// picker em três passos do mandu-core ligado no mobile (#91), sem
+/// caminho próprio de inserção.
 #[component]
 pub fn WebApp() -> Element {
     rsx! {
