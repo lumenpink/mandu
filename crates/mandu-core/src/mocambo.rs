@@ -27,7 +27,7 @@ use crate::shell::Storage;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 /// Variável de ambiente padrão do token de serviço do Mocambo.
@@ -335,6 +335,10 @@ impl Storage for MocamboStorage {
         }
     }
 
+    fn list(&self, dir: &Path) -> io::Result<Vec<crate::shell::ListEntry>> {
+        self.list_dir(dir)
+    }
+
     fn exists(&self, path: &Path) -> bool {
         let Ok(url) = self.url_for(path) else {
             return false;
@@ -403,4 +407,138 @@ fn percent_encode(segment: &str) -> String {
         }
     }
     encoded
+}
+
+impl MocamboStorage {
+    /// PROPFIND `Depth: 1` no diretório: é a listagem que alimenta a
+    /// coleta de referências sobre a casca (#67).
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<crate::shell::ListEntry>> {
+        let url = self.url_for(dir)?;
+        // ureq não tem verbo PROPFIND pronto: monta a requisição HTTP
+        // crua e roda pelo mesmo Agent (proxy, TLS e timeout da casa).
+        let request = ureq::http::Request::builder()
+            .method("PROPFIND")
+            .uri(&url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Depth", "1")
+            .header("Content-Type", "application/xml")
+            .body(())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+        let mut response = self
+            .agent
+            .run(request)
+            .map_err(|e| self.transport_error(&e, dir))?;
+        let status = response.status().as_u16();
+        match status {
+            207 => {
+                let body = response
+                    .body_mut()
+                    .read_to_string()
+                    .map_err(|e| self.transport_error(&e, dir))?;
+                Ok(parse_propfind_entries(&body, &self.root, dir))
+            }
+            404 => {
+                self.remember(&url, Known::Absent);
+                Err(self.status_error(status, dir))
+            }
+            _ => Err(self.status_error(status, dir)),
+        }
+    }
+}
+
+/// Extrai as entradas filhas de uma resposta multistatus do PROPFIND,
+/// convertendo os `href` (caminhos absolutos sob `/dav/`, já com a raiz
+/// do storage) de volta para caminhos relativos à raiz — o mesmo espaço
+/// de caminhos de `read`/`write`. A própria coleção listada é excluída;
+/// `href` terminado em `/` é diretório.
+fn parse_propfind_entries(xml: &str, root: &str, dir: &Path) -> Vec<crate::shell::ListEntry> {
+    let mut entries = Vec::new();
+    for chunk in xml
+        .split("<D:href>")
+        .skip(1)
+        .chain(xml.split("<d:href>").skip(1))
+    {
+        let Some(end) = chunk.find('<') else { continue };
+        let href = chunk[..end].trim();
+        let is_dir = href.ends_with('/');
+        let decoded = percent_decode(href.trim_end_matches('/'));
+        let Some(after_dav) = decoded.strip_prefix("/dav/") else {
+            continue;
+        };
+        let relative = if root.is_empty() {
+            after_dav.to_string()
+        } else {
+            let Some(stripped) = after_dav.strip_prefix(&format!("{root}/")) else {
+                continue;
+            };
+            stripped.to_string()
+        };
+        let path = PathBuf::from(&relative);
+        if path == dir {
+            continue;
+        }
+        // Só filhos diretos do diretório listado.
+        if path.parent() != Some(dir) {
+            continue;
+        }
+        entries.push(crate::shell::ListEntry { path, is_dir });
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    entries
+}
+
+/// Decodifica `%XX` de um segmento de href do PROPFIND.
+fn percent_decode(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = &segment[i + 1..i + 3];
+            if let Ok(value) = u8::from_str_radix(hex, 16) {
+                out.push(value);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod propfind_tests {
+    use super::parse_propfind_entries;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn parse_propfind_filhos_diretos_com_raiz() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response><D:href>/dav/Drive/Notas/refs/</D:href></D:response>
+  <D:response><D:href>/dav/Drive/Notas/refs/silva2024.md</D:href></D:response>
+  <D:response><D:href>/dav/Drive/Notas/refs/sub/</D:href></D:response>
+  <D:response><D:href>/dav/Drive/Notas/refs/sub/fundo.md</D:href></D:response>
+  <D:response><D:href>/dav/Drive/Notas/refs/educa%C3%A7%C3%A3o.md</D:href></D:response>
+</D:multistatus>"#;
+        let entries = parse_propfind_entries(xml, "Drive/Notas", Path::new("refs"));
+        assert_eq!(
+            entries,
+            vec![
+                crate::shell::ListEntry {
+                    path: PathBuf::from("refs/educação.md"),
+                    is_dir: false,
+                },
+                crate::shell::ListEntry {
+                    path: PathBuf::from("refs/silva2024.md"),
+                    is_dir: false,
+                },
+                crate::shell::ListEntry {
+                    path: PathBuf::from("refs/sub"),
+                    is_dir: true,
+                },
+            ]
+        );
+    }
 }

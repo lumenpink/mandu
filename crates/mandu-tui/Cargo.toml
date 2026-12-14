@@ -8,6 +8,10 @@ repository.workspace = true
 homepage.workspace = true
 description = "Interface de Terminal (Ratatui) para o Mandu"
 
+[features]
+# Referências sobre a casca (#67): liga o storage Mocambo/WebDAV do core.
+storage-mocambo = ["mandu-core/storage-mocambo"]
+
 [dependencies]
 mandu-core = { version = "0.1.0-dev.368", path = "../mandu-core" }
 ratatui = "0.30"
