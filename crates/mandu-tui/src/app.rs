@@ -580,7 +580,7 @@ impl TuiApp<'_> {
             let cursor_line = self.editor.textarea.cursor().0;
             let lines = self.editor.textarea.lines();
             let target = mandu_core::service::target_under_cursor(
-                &lines,
+                lines,
                 cursor_line,
                 &self.editor.get_text(),
             );
@@ -606,7 +606,7 @@ impl TuiApp<'_> {
             let cursor_line = self.editor.textarea.cursor().0;
             let lines = self.editor.textarea.lines();
             let target = mandu_core::service::target_under_cursor(
-                &lines,
+                lines,
                 cursor_line,
                 &self.editor.get_text(),
             );
