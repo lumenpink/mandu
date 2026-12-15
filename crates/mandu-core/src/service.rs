@@ -6,11 +6,15 @@
 
 use crate::linter::Linter;
 use crate::refs::{FuzzySearcher, ReferenceMd};
+#[cfg(feature = "storage-local")]
 use crate::vault::{Note, Vault};
 use std::path::{Path, PathBuf};
 
 /// Varre o vault e devolve as notas; caminho ausente ou não-diretório
 /// devolve lista vazia (o zero-config do Mandu abre mesmo assim).
+/// É varredura de disco (`Vault::scan`), por isso exige `storage-local`;
+/// o restante deste serviço é puro e fica sempre disponível (#98).
+#[cfg(feature = "storage-local")]
 #[must_use]
 pub fn scan_vault(vault_path: Option<&Path>) -> Vec<Note> {
     let Some(path) = vault_path else {

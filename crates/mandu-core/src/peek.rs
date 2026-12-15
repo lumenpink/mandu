@@ -1,8 +1,15 @@
 //! Provedor de Peek / Espiar Conteúdo para links internos e notas de referência.
+//!
+//! A extração do alvo (`extract_peek_target`) e os tipos são puros e
+//! ficam sempre disponíveis; a resolução contra o banco
+//! (`resolve_target_path`, `peek_target`) exige `storage-local` (#98).
 
+#[cfg(feature = "storage-local")]
 use crate::db::ManduDb;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "storage-local")]
 use std::fs;
+#[cfg(feature = "storage-local")]
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +47,7 @@ pub fn extract_peek_target(text: &str) -> Option<String> {
 }
 
 /// Localiza o caminho de arquivo correspondente a um alvo ([[nota]] ou @citekey).
+#[cfg(feature = "storage-local")]
 #[must_use]
 pub fn resolve_target_path(
     db: &ManduDb,
@@ -99,6 +107,7 @@ pub fn resolve_target_path(
 }
 
 /// Consulta o alvo sob o cursor ([[nota]] ou @citekey) e retorna o preview do conteúdo
+#[cfg(feature = "storage-local")]
 #[must_use]
 pub fn peek_target(
     db: &ManduDb,
