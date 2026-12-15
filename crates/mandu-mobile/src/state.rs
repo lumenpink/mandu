@@ -546,8 +546,13 @@ impl MobileState {
         // Fontes do picker (#91), iguais às da TUI: referências
         // completas do contrato (varredura do cofre, com extratos e
         // diagnósticos) + as que só estão no índice enxuto do banco,
-        // convertidas sem extrato.
+        // convertidas sem extrato. A varredura completa exige
+        // storage-local (#98); sem ela (web), não há disco local para
+        // varrer e o índice nasce vazio, valendo as demais fontes.
+        #[cfg(feature = "storage-local")]
         let notes = Vault::new(&self.vault_path).scan().unwrap_or_default();
+        #[cfg(not(feature = "storage-local"))]
+        let notes: Vec<mandu_core::vault::Note> = Vec::new();
         let index = mandu_core::refs::ReferenceIndex::from_notes(&notes);
         let mut full = index.references;
         self.reference_diagnostics = index.diagnostics;
