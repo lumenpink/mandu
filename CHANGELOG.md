@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Migrar as especificações permanentes de `docs/specs/` para `docs/dev/` e remover as specs efêmeras por ticket, conforme a GOSPLAN-005 (closes #94).
 - Sincronizar versão estática de joaju-static para 0.2.0-dev.137+20261109.df2603d no build.rs e esteira CI (closes #44).
 
 ### Added
