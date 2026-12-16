@@ -4,7 +4,7 @@
 //! bytes, não toca disco. Motor XLSX é a crate `joaju-planilhas` (registro
 //! local da Gambi) sobre IronCalc; CSV é `TabelaCsv` com schema sidecar
 //! opcional. O que entra e o que fica fora está em
-//! `docs/specs/61-grade-planilhas.md` — seleção, clipboard, autofill,
+//! `docs/dev/grade-planilhas-escopo.md` — seleção, clipboard, autofill,
 //! formatação e afins são tickets próprios, não entram por inércia.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

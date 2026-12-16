@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SPEC_FILE="$ROOT_DIR/docs/specs/24_build_size_and_static_musl.md"
+SPEC_FILE="$ROOT_DIR/docs/dev/build-musl-estatico.md"
 CARGO_TOML="$ROOT_DIR/Cargo.toml"
 CARGO_CONFIG="$ROOT_DIR/.cargo/config.toml"
 
