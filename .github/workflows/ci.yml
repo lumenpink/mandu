@@ -1,0 +1,191 @@
+# Espelho de checks pro GitHub Actions.
+# Contrato: docs/ci-e-espelho-github.md
+# Canonicos (Gambi): .forgejo/workflows/*.yml — este arquivo espelha
+# SOMENTE os jobs de verificacao dos cinco workflows canonicos (o job
+# principal e os quatro jobs por crate), na mesma imagem hermetica
+# publicada no GHCR, com os mesmos comandos e a mesma ordem. Os jobs de
+# publicacao/CD do workflow principal canonico nao rodam aqui:
+# publicacao continua exclusiva de casa.
+# Os filtros por caminho dos jobs por crate nao tem equivalente por job
+# num arquivo so no GitHub, entao aqui eles rodam em todo push/PR (um
+# superconjunto dos checks canonicos).
+name: CI (checks)
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUSTC_WRAPPER: ""
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  test:
+    name: "Checks, Tests & Quality Gates"
+    # Guarda: se a Forgejo ler este arquivo pelo fallback, o job e pulado.
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/lumenpink/gost-ci-cross:latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "1"
+      CARGO_PROFILE_TEST_DEBUG: "1"
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Passo so do espelho (contrato, ticket #103): em job de conteiner
+      # o safe.directory que o checkout registra vale so pra HOME
+      # temporaria dele; sem registrar de novo, o git do conteiner
+      # recusa o workspace por dubious ownership.
+      - name: "Registrar workspace como safe.directory"
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: "Configure Canonical Gambi Cargo Registry"
+        run: |
+          mkdir -p "$HOME/.cargo"
+          printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$HOME/.cargo/config.toml"
+
+      - name: "Format Check"
+        run: cargo fmt --check
+
+      - name: "Clippy Check (Zero Warnings)"
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: "Run Unit & Integration Tests"
+        run: cargo test --all-targets
+
+      - name: "Run Mocambo Storage Tests (feature storage-mocambo, #57)"
+        run: cargo test -p mandu-core --features storage-mocambo
+
+      - name: "CCCP Quality Audit"
+        run: |
+          if command -v cccp >/dev/null 2>&1; then
+            cccp check --strict || true
+          fi
+
+  check-gui:
+    name: "Check e testes mandu-gui"
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/lumenpink/gost-ci-cross:latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "1"
+      CARGO_PROFILE_TEST_DEBUG: "1"
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Registrar workspace como safe.directory"
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: "Configure Canonical Gambi Cargo Registry"
+        run: |
+          mkdir -p "$HOME/.cargo"
+          printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$HOME/.cargo/config.toml"
+
+      - name: "Cargo check mandu-gui"
+        run: cargo check -p mandu-gui --all-targets
+
+      - name: "Cargo test mandu-gui"
+        run: cargo test -p mandu-gui
+
+  check-mobile:
+    name: "Check e testes mandu-mobile"
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/lumenpink/gost-ci-cross:latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "1"
+      CARGO_PROFILE_TEST_DEBUG: "1"
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Registrar workspace como safe.directory"
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: "Configure Canonical Gambi Cargo Registry"
+        run: |
+          mkdir -p "$HOME/.cargo"
+          printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$HOME/.cargo/config.toml"
+
+      - name: "Cargo check mandu-mobile"
+        run: cargo check -p mandu-mobile --all-targets
+
+      - name: "Cargo test mandu-mobile"
+        run: cargo test -p mandu-mobile
+
+  check-server:
+    name: "Check e testes mandu-server"
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/lumenpink/gost-ci-cross:latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "1"
+      CARGO_PROFILE_TEST_DEBUG: "1"
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Registrar workspace como safe.directory"
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: "Configure Canonical Gambi Cargo Registry"
+        run: |
+          mkdir -p "$HOME/.cargo"
+          printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$HOME/.cargo/config.toml"
+
+      - name: "Cargo check mandu-server"
+        run: cargo check -p mandu-server --all-targets
+
+      - name: "Cargo test mandu-server"
+        run: cargo test -p mandu-server
+
+  check-web:
+    name: "Check e testes mandu-web"
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/lumenpink/gost-ci-cross:latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "1"
+      CARGO_PROFILE_TEST_DEBUG: "1"
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Registrar workspace como safe.directory"
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: "Configure Canonical Gambi Cargo Registry"
+        run: |
+          mkdir -p "$HOME/.cargo"
+          printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$HOME/.cargo/config.toml"
+
+      - name: "Cargo check mandu-web"
+        run: cargo check -p mandu-web --all-targets
+
+      - name: "Cargo test mandu-web"
+        run: cargo test -p mandu-web
