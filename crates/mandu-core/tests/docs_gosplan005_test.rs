@@ -63,6 +63,9 @@ fn documentacao_permanente_migrada_existe() {
         "paridade-android-joaju.md",
         "grade-planilhas-escopo.md",
     ] {
-        assert!(dev.join(f).is_file(), "documento permanente ausente: docs/dev/{f}");
+        assert!(
+            dev.join(f).is_file(),
+            "documento permanente ausente: docs/dev/{f}"
+        );
     }
 }
