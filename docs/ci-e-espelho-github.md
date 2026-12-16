@@ -66,4 +66,6 @@ jobs canônicos injetam como env de job não são replicados no espelho.
 Quem muda os passos de verificação muda os dois lados no mesmo ciclo,
 mantendo comandos e ordem idênticos. Os jobs `deploy-site` e
 `deploy-banca` existem só no workflow canônico. A equivalência é
-travada pelo teste de contrato `tests/github_workflow_test.rs`.
+travada pelo teste de contrato
+`crates/mandu-core/tests/github_workflow_test.rs` (o workspace é
+virtual, sem pacote na raiz, então o teste mora num crate membro).
