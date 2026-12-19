@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Conformidade do APK Android à versão canônica (gost#87, mandu#105): `package-apk.sh` deriva o `versionCode` do contador dev do `VERSION` via `scripts/check-apk-version.sh` (nada de código por data) e confere o APK gerado contra o `VERSION` do commit antes de sincronizar com a Pratilera, com fail-fast `ERR_VERSION_DIVERGENCE`. Spec em `docs/dev/versao-canonica-apk.md`.
+
 ### Changed
 - Migrar as especificações permanentes de `docs/specs/` para `docs/dev/` e remover as specs efêmeras por ticket, conforme a GOSPLAN-005 (closes #94).
 - Sincronizar versão estática de joaju-static para 0.2.0-dev.137+20261109.df2603d no build.rs e esteira CI (closes #44).
