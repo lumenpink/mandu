@@ -62,7 +62,11 @@ if [ ! -s "$VERSION_FILE" ]; then
     exit 1
 fi
 APP_VERSION="$(cat "$VERSION_FILE" | tr -d '[:space:]')"
-VERSION_CODE="$(date +%y%m%d%H)"
+# versionCode canonico (gost#87, mandu#105): contador dev do VERSION,
+# derivado pela fonte unica check-apk-version.sh. Derivacao por data
+# esta abolida; VERSION sem -dev.<N> aborta com
+# ERR_VERSION_CODE_UNDEFINED. Spec: docs/dev/versao-canonica-apk.md.
+VERSION_CODE="$("$SCRIPT_DIR/check-apk-version.sh" --version-file "$VERSION_FILE" --version-code)"
 echo "-> Versao canonica CCCP: $APP_VERSION (versionCode: $VERSION_CODE)"
 
 # 0.1 Autodeteccao de toolchains do Android (SDK e NDK)
@@ -374,6 +378,13 @@ if [ -n "$AAPT_CMD" ] && [ -x "$AAPT_CMD" ]; then
         exit 1
     fi
 fi
+
+# 2.2 Conferencia canonica do artefato (gost#87 ponto 4, mandu#105)
+# O APK final e conferido contra o VERSION do commit pela fonte unica
+# check-apk-version.sh (pacote, versionName e versionCode). Divergencia
+# aborta com ERR_VERSION_DIVERGENCE antes de qualquer sincronizacao.
+echo "-> Conferindo APK contra a versao canonica (check-apk-version.sh)..."
+"$SCRIPT_DIR/check-apk-version.sh" --version-file "$VERSION_FILE" "$FINAL_APK"
 
 # 3. Sincronizacao com a Pratilera (Banca)
 if [ "$DO_SYNC_PRATILERA" = true ]; then
