@@ -124,7 +124,21 @@ else
     not_ok "pacote divergente sem ERR_VERSION_DIVERGENCE ($(cat "$TMP_DIR/err"))"
 fi
 
-# --- 7. Fiação do empacotador --------------------------------------------------
+# --- 7. Sem aapt: ERR_AAPT_AUSENTE (nada de instalar em runtime) --------------
+export FAKE_BADGING="$TMP_DIR/badging-ok"
+write_badging "$FAKE_BADGING" 437 '0.1.0-dev.437+20261212.194eb07' 'in.twolp.mandu'
+mkdir -p "$TMP_DIR/sem-aapt"
+for tool in bash cat grep sed tr ls sort tail dirname; do
+    ln -s "$(command -v "$tool")" "$TMP_DIR/sem-aapt/$tool"
+done
+OUT="$(env -i PATH="$TMP_DIR/sem-aapt" HOME="$TMP_DIR" "$CHECK" --version-file "$VERSION_DEV" "$FAKE_APK" 2>&1)"
+if printf '%s' "$OUT" | grep -q 'ERR_AAPT_AUSENTE'; then
+    ok "sem aapt o check aborta com ERR_AAPT_AUSENTE"
+else
+    not_ok "sem aapt o check deveria abortar com ERR_AAPT_AUSENTE (obtido: $OUT)"
+fi
+
+# --- 8. Fiação do empacotador --------------------------------------------------
 if grep -q 'VERSION_CODE="$(date' "$PACKAGER"; then
     not_ok "package-apk.sh ainda deriva versionCode de date"
 else
