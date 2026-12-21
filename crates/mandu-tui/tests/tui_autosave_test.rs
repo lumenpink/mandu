@@ -123,7 +123,15 @@ fn test_tui_save_on_quit() {
 
 #[test]
 fn test_tui_autosave_without_file_buffer() {
-    let mut app = TuiApp::new(None);
+    // Isolamento (#101): sem vault, o destino do buffer sem arquivo é
+    // `nova_nota.md` relativo ao CWD do processo, e um resto de outra
+    // execução dispara a regra de conflito (#56) em vez do salvamento —
+    // o teste passava ou falhava conforme o histórico da pasta. Com um
+    // vault temporário exclusivo, o buffer segue sem arquivo
+    // (current_file == None) e o destino nasce vazio por construção.
+    let dir = tempdir().expect("tempdir");
+    let mut app = TuiApp::new_with_vault(Some(dir.path().to_path_buf()), None);
+    assert!(app.current_file.is_none());
     app.editor = mandu_tui::editor::Editor::from_text("Texto em buffer sem arquivo");
     app.is_dirty = true;
     app.last_edit_time = Some(Instant::now() - Duration::from_millis(1500));
