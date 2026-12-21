@@ -1422,3 +1422,22 @@ fn carregar_schema_sidecar(
         }
     }
 }
+
+#[cfg(test)]
+mod shell_refs_tests {
+    use super::*;
+
+    /// Sem a feature `storage-mocambo` não há casca: a coleta devolve
+    /// `None` e não toca nas coleções do vault local (#96).
+    #[cfg(not(feature = "storage-mocambo"))]
+    #[test]
+    fn collect_shell_references_without_mocambo_feature_is_none() {
+        let cfg = ManduConfig::default();
+        let mut references: Vec<mandu_core::refs::Reference> = Vec::new();
+        let mut diagnostics: Vec<mandu_core::refs::ReferenceDiagnostic> = Vec::new();
+        let note = collect_shell_references(&cfg, &[], None, &mut references, &mut diagnostics);
+        assert_eq!(note, None);
+        assert!(references.is_empty());
+        assert!(diagnostics.is_empty());
+    }
+}
