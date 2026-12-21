@@ -116,8 +116,9 @@ impl TuiApp<'_> {
 
         let mut full_references = Vec::new();
         let mut reference_diagnostics = Vec::new();
-        // Só é escrita na coleta Mocambo (#67, feature storage-mocambo).
-        #[allow(unused_mut)]
+        // Escrita pela coleta de referências da casca (#67), que
+        // devolve a nota de status pronta; sem a feature
+        // storage-mocambo a coleta é vazia e a nota fica None (#96).
         let mut shell_refs_note: Option<String> = None;
         if let Some(ref v_path) = vault_path {
             if v_path.is_dir() {
@@ -136,59 +137,16 @@ impl TuiApp<'_> {
                         mandu_core::service::index_notes(d, &notes, &custom_refs_dirs);
                     }
 
-                    // Referências sobre a casca (#67): com Mocambo
-                    // configurado, as notas de referência do storage
-                    // entram no mesmo índice. Sem Mocambo — ou com ele
-                    // inacessível — o vault local segue sozinho e o
-                    // motivo aparece na barra de status.
-                    #[cfg(feature = "storage-mocambo")]
-                    {
-                        let mocambo_configured = cfg.mocambo.url.is_some()
-                            || std::env::var_os("MANDU_MOCAMBO_URL").is_some();
-                        if mocambo_configured {
-                            match mandu_core::mocambo::MocamboStorage::from_config(&cfg) {
-                                Ok(storage) => {
-                                    let dirs = if custom_refs_dirs.is_empty() {
-                                        vec!["refs".to_string()]
-                                    } else {
-                                        custom_refs_dirs.clone()
-                                    };
-                                    let (shell_notes, errors) =
-                                        mandu_core::refs::load_reference_notes_from_storage(
-                                            &storage, &dirs,
-                                        );
-                                    if !errors.is_empty() {
-                                        shell_refs_note = Some(format!(
-                                            "Mocambo: {} erro(s) ao coletar referências ({})",
-                                            errors.len(),
-                                            errors[0]
-                                        ));
-                                    }
-                                    let shell_index =
-                                        mandu_core::refs::ReferenceIndex::from_notes(&shell_notes);
-                                    for r in shell_index.references {
-                                        if !full_references.iter().any(|x| x.citekey == r.citekey) {
-                                            full_references.push(r);
-                                        }
-                                    }
-                                    reference_diagnostics.extend(shell_index.diagnostics);
-                                    if let Some(ref d) = db {
-                                        for note in &shell_notes {
-                                            if let Some(r) = mandu_core::refs::extract_reference_from_note_with_custom_dirs(
-                                                note,
-                                                &custom_refs_dirs,
-                                            ) {
-                                                let _ = d.index_reference(&r);
-                                            }
-                                        }
-                                    }
-                                }
-                                Err(error) => {
-                                    shell_refs_note = Some(format!("Mocambo inacessível: {error}"));
-                                }
-                            }
-                        }
-                    }
+                    // Referências sobre a casca (#67): a coleta vive
+                    // em `collect_shell_references` e devolve a nota de
+                    // status; aqui só entra o resultado.
+                    shell_refs_note = collect_shell_references(
+                        &cfg,
+                        &custom_refs_dirs,
+                        db.as_ref(),
+                        &mut full_references,
+                        &mut reference_diagnostics,
+                    );
                 }
             }
         }
@@ -1423,13 +1381,87 @@ fn carregar_schema_sidecar(
     }
 }
 
-#[cfg(test)]
+/// Coleta as referências da casca (#67): com Mocambo configurado, as
+/// notas de referência do storage entram no mesmo índice do vault
+/// local. Sem Mocambo — ou com ele inacessível — o vault local segue
+/// sozinho e o motivo volta como nota de status para a barra.
+///
+/// Sem a feature `storage-mocambo` não há casca: a coleta é vazia e a
+/// nota é `None`. A variante vazia mantém a chamada incondicional no
+/// construtor, sem `mut` ocioso nem `#[allow]` mascarando lint (#96).
+#[cfg(feature = "storage-mocambo")]
+fn collect_shell_references(
+    cfg: &ManduConfig,
+    custom_refs_dirs: &[String],
+    db: Option<&ManduDb>,
+    full_references: &mut Vec<mandu_core::refs::Reference>,
+    reference_diagnostics: &mut Vec<mandu_core::refs::ReferenceDiagnostic>,
+) -> Option<String> {
+    let mocambo_configured =
+        cfg.mocambo.url.is_some() || std::env::var_os("MANDU_MOCAMBO_URL").is_some();
+    if !mocambo_configured {
+        return None;
+    }
+    match mandu_core::mocambo::MocamboStorage::from_config(cfg) {
+        Ok(storage) => {
+            let dirs = if custom_refs_dirs.is_empty() {
+                vec!["refs".to_string()]
+            } else {
+                custom_refs_dirs.to_vec()
+            };
+            let (shell_notes, errors) =
+                mandu_core::refs::load_reference_notes_from_storage(&storage, &dirs);
+            let note = if errors.is_empty() {
+                None
+            } else {
+                Some(format!(
+                    "Mocambo: {} erro(s) ao coletar referências ({})",
+                    errors.len(),
+                    errors[0]
+                ))
+            };
+            let shell_index = mandu_core::refs::ReferenceIndex::from_notes(&shell_notes);
+            for r in shell_index.references {
+                if !full_references.iter().any(|x| x.citekey == r.citekey) {
+                    full_references.push(r);
+                }
+            }
+            reference_diagnostics.extend(shell_index.diagnostics);
+            if let Some(d) = db {
+                for note in &shell_notes {
+                    if let Some(r) = mandu_core::refs::extract_reference_from_note_with_custom_dirs(
+                        note,
+                        custom_refs_dirs,
+                    ) {
+                        let _ = d.index_reference(&r);
+                    }
+                }
+            }
+            note
+        }
+        Err(error) => Some(format!("Mocambo inacessível: {error}")),
+    }
+}
+
+/// Variante sem a feature `storage-mocambo`: não há casca para
+/// coletar, a nota é sempre `None` (#96).
+#[cfg(not(feature = "storage-mocambo"))]
+fn collect_shell_references(
+    _cfg: &ManduConfig,
+    _custom_refs_dirs: &[String],
+    _db: Option<&ManduDb>,
+    _full_references: &mut Vec<mandu_core::refs::Reference>,
+    _reference_diagnostics: &mut Vec<mandu_core::refs::ReferenceDiagnostic>,
+) -> Option<String> {
+    None
+}
+
+#[cfg(all(test, not(feature = "storage-mocambo")))]
 mod shell_refs_tests {
     use super::*;
 
     /// Sem a feature `storage-mocambo` não há casca: a coleta devolve
     /// `None` e não toca nas coleções do vault local (#96).
-    #[cfg(not(feature = "storage-mocambo"))]
     #[test]
     fn collect_shell_references_without_mocambo_feature_is_none() {
         let cfg = ManduConfig::default();
