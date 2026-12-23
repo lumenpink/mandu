@@ -134,6 +134,8 @@ jobs:
       - name: "Cargo test mandu-mobile"
         run: cargo test -p mandu-mobile
 
+      - name: "Check de versão canônica do APK (gost#87, mandu#105)"
+        run: bash crates/mandu-mobile/tests/test-check-apk-version.sh
       - name: "Suíte de credenciais de assinatura do APK (mandu#116)"
         run: bash crates/mandu-mobile/tests/test-package-apk-credentials.sh
 
