@@ -134,6 +134,9 @@ jobs:
       - name: "Cargo test mandu-mobile"
         run: cargo test -p mandu-mobile
 
+      - name: "Suíte de credenciais de assinatura do APK (mandu#116)"
+        run: bash crates/mandu-mobile/tests/test-package-apk-credentials.sh
+
   check-server:
     name: "Check e testes mandu-server"
     if: github.server_url == 'https://github.com'

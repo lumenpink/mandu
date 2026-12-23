@@ -126,8 +126,57 @@ fi
 
 if [ -n "$KEYSTORE_PATH" ] && [ -f "$KEYSTORE_PATH" ] && [ -n "$APKSIGNER_CMD" ]; then
     echo "-> Assinando APK com in_twolp_release.keystore..."
-    "$APKSIGNER_CMD" sign --ks "$KEYSTORE_PATH" --ks-pass "pass:in_twolp" "$FINAL_APK" 2>/dev/null || echo "Aviso: apksigner executado com avisos."
-    "$APKSIGNER_CMD" verify "$FINAL_APK" && echo "✓ Assinatura verificada com sucesso!"
+
+    # Credenciais: arquivo de propriedades junto a keystore ou variaveis
+    # de ambiente, como no empacotador canonico do crate (mandu#116).
+    KEYSTORE_DIR="$(dirname "$KEYSTORE_PATH")"
+    PROPS_FILE="${MANDU_KEYSTORE_PROPERTIES:-}"
+    if [ -z "$PROPS_FILE" ]; then
+        for p in "$KEYSTORE_DIR/in_twolp_release.properties" "$HOME/.android/in_twolp_release.properties" "/root/.android/in_twolp_release.properties"; do
+            if [ -f "$p" ]; then
+                PROPS_FILE="$p"
+                break
+            fi
+        done
+    fi
+
+    STORE_PASS="${MANDU_KEYSTORE_PASS:-}"
+    KEY_ALIAS="${MANDU_KEY_ALIAS:-}"
+    KEY_PASS="${MANDU_KEY_PASS:-}"
+
+    if [ -n "$PROPS_FILE" ] && [ -f "$PROPS_FILE" ]; then
+        [ -z "$STORE_PASS" ] && STORE_PASS="$(grep '^storePassword=' "$PROPS_FILE" | cut -d'=' -f2- | tr -d '\r\n')"
+        [ -z "$KEY_ALIAS" ] && KEY_ALIAS="$(grep '^keyAlias=' "$PROPS_FILE" | cut -d'=' -f2- | tr -d '\r\n')"
+        [ -z "$KEY_PASS" ] && KEY_PASS="$(grep '^keyPassword=' "$PROPS_FILE" | cut -d'=' -f2- | tr -d '\r\n')"
+    fi
+
+    # Fail-fast de credenciais (mandu#116): sem propriedades e sem ambiente
+    # nao ha senha-padrao embutida — o empacotamento aborta com erro nomeado.
+    MISSING_CREDS=""
+    [ -z "$STORE_PASS" ] && MISSING_CREDS="$MISSING_CREDS MANDU_KEYSTORE_PASS/storePassword"
+    [ -z "$KEY_ALIAS" ] && MISSING_CREDS="$MISSING_CREDS MANDU_KEY_ALIAS/keyAlias"
+    [ -z "$KEY_PASS" ] && MISSING_CREDS="$MISSING_CREDS MANDU_KEY_PASS/keyPassword"
+    if [ -n "$MISSING_CREDS" ]; then
+        echo "ERRO FATAL [ERR_KEYSTORE_CREDENCIAIS_AUSENTES]: credenciais de assinatura nao fornecidas:$MISSING_CREDS. Defina o arquivo de propriedades da keystore ou as variaveis de ambiente. Abortando empacotamento." >&2
+        exit 1
+    fi
+
+    "$APKSIGNER_CMD" sign \
+        --ks "$KEYSTORE_PATH" \
+        --ks-pass "pass:$STORE_PASS" \
+        --ks-key-alias "$KEY_ALIAS" \
+        --key-pass "pass:$KEY_PASS" \
+        "$FINAL_APK" || {
+            echo "ERRO: Falha ao executar apksigner sign!" >&2
+            exit 1
+        }
+
+    if "$APKSIGNER_CMD" verify --verbose "$FINAL_APK"; then
+        echo "✓ Assinatura verificada com sucesso!"
+    else
+        echo "ERRO: Falha na verificacao de assinatura do APK gerado!" >&2
+        exit 1
+    fi
 else
     echo "-> Keystore oficial nao encontrada ou apksigner ausente; mantendo pacote original."
 fi

@@ -293,6 +293,8 @@ echo "✓ Validacao de tamanho aprovada: $APK_SIZE bytes (>= 1MB)"
 # Nota de arquitetura (Natasha):
 # O Android exige assinatura v2/v3 válida para permitir instalação e atualizações via Pratilera.
 # As credenciais oficiais residem em in_twolp_release.properties ou variáveis de ambiente.
+# Sem credencial em nenhuma das duas fontes, o empacotamento aborta com
+# ERR_KEYSTORE_CREDENCIAIS_AUSENTES (mandu#116): não existe senha-padrão embutida.
 # Qualquer falha de assinatura deve abortar imediatamente o build (fail-fast) para evitar
 # que binários não instaláveis sejam enviados à CDN ou publicados no índice da loja.
 KEYSTORE_PATH="${MANDU_KEYSTORE_PATH:-}"
@@ -336,10 +338,16 @@ if [ -n "$KEYSTORE_PATH" ] && [ -f "$KEYSTORE_PATH" ] && [ -n "$APKSIGNER_CMD" ]
         [ -z "$KEY_PASS" ] && KEY_PASS="$(grep '^keyPassword=' "$PROPS_FILE" | cut -d'=' -f2- | tr -d '\r\n')"
     fi
 
-    # Fallback seguro caso propriedades não especifiquem senhas alternativas
-    [ -z "$STORE_PASS" ] && STORE_PASS="in_twolp"
-    [ -z "$KEY_ALIAS" ] && KEY_ALIAS="in_twolp"
-    [ -z "$KEY_PASS" ] && KEY_PASS="$STORE_PASS"
+    # Fail-fast de credenciais (mandu#116): sem propriedades e sem ambiente
+    # nao ha senha-padrao embutida — o empacotamento aborta com erro nomeado.
+    MISSING_CREDS=""
+    [ -z "$STORE_PASS" ] && MISSING_CREDS="$MISSING_CREDS MANDU_KEYSTORE_PASS/storePassword"
+    [ -z "$KEY_ALIAS" ] && MISSING_CREDS="$MISSING_CREDS MANDU_KEY_ALIAS/keyAlias"
+    [ -z "$KEY_PASS" ] && MISSING_CREDS="$MISSING_CREDS MANDU_KEY_PASS/keyPassword"
+    if [ -n "$MISSING_CREDS" ]; then
+        echo "ERRO FATAL [ERR_KEYSTORE_CREDENCIAIS_AUSENTES]: credenciais de assinatura nao fornecidas:$MISSING_CREDS. Defina o arquivo de propriedades da keystore ou as variaveis de ambiente. Abortando empacotamento." >&2
+        exit 1
+    fi
 
     echo "-> Assinando APK com in_twolp_release.keystore (alias: $KEY_ALIAS)..."
     "$APKSIGNER_CMD" sign \
