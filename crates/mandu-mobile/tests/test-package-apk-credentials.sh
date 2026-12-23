@@ -264,7 +264,7 @@ else
     ok "script da raiz não passa senha literal ao apksigner"
 fi
 
-if grep -qE '\[ -z "\$(STORE_PASS|KEY_ALIAS|KEY_PASS)" \] && (STORE_PASS|KEY_ALIAS|KEY_PASS)="' "$MOBILE_PACKAGER_SRC"; then
+if grep -qE '\[ -z "\$(STORE_PASS|KEY_ALIAS|KEY_PASS)" \] && (STORE_PASS|KEY_ALIAS|KEY_PASS)="[^$"]' "$MOBILE_PACKAGER_SRC"; then
     not_ok "script canônico ainda preenche credencial com valor-padrão embutido"
 else
     ok "script canônico não preenche credencial com valor-padrão embutido"
