@@ -48,6 +48,15 @@ quebra o `kotlinc`. Duas defesas, ambas vigentes:
   não validou, o empacotamento aborta com `exit 1`. Publicar APK sem
   assinatura íntegra é impossível por desenho — o Android rejeitaria
   a instalação (`INSTALL_PARSE_FAILED_NO_CERTIFICATES`).
+- Sem credencial, sem assinatura (mandu#116): keystore presente e
+  qualquer uma das três credenciais (senha da store, alias, senha da
+  chave) ausente das duas fontes — propriedades e ambiente —, o
+  empacotamento aborta com `ERR_KEYSTORE_CREDENCIAIS_AUSENTES`,
+  nomeando o que falta, sem invocar o `apksigner`. Não existe
+  senha-padrão embutida em nenhum dos dois empacotadores (o canônico
+  e o `scripts/package-apk.sh` da raiz): o fallback que preenchia as
+  credenciais com valor embutido foi removido, restaurando o desenho
+  original da assinatura (spec #7 do antigo repo mandu-mobile).
 
 ## Ícone oficial, sem o robô do Android
 
