@@ -100,6 +100,7 @@ fn espelho_contem_so_os_checks_dos_canonicos() {
         "cargo test -p mandu-gui",
         "cargo check -p mandu-mobile --all-targets",
         "cargo test -p mandu-mobile",
+        "bash crates/mandu-mobile/tests/test-package-apk-credentials.sh",
         "cargo check -p mandu-server --all-targets",
         "cargo test -p mandu-server",
         "cargo check -p mandu-web --all-targets",
