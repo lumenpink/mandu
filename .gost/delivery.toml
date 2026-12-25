@@ -1,0 +1,8 @@
+# Entrega do Mandu (ticket #124): a CI do GitHub publica o pacote
+# genérico e notifica o Gossnab; quem entrega é o Kombinat, desta
+# declaração. Por ora só a frente mobile (o APK) — as demais frentes
+# entram quando tiverem esteira própria, sem antecipar declaração.
+
+[mobile]
+target = "pratilera"
+app_id = "in.twolp.mandu"
