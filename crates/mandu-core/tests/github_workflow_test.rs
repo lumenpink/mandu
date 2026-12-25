@@ -1,12 +1,17 @@
 //! Contrato do espelho de checks no GitHub (ticket #103, onda 2 da CI
-//! externa) — ver `docs/ci-e-espelho-github.md`.
+//! externa; esteira de publicação do APK acrescentada no ticket #124,
+//! decisão da dona de 2026-12-25) — ver `docs/ci-e-espelho-github.md`.
 //!
 //! Trava a equivalência entre os workflows canônicos
 //! (`.forgejo/workflows/*.yml`) e o espelho
-//! (`.github/workflows/ci.yml`): o espelho contém só os checks de todos
+//! (`.github/workflows/ci.yml`): o espelho contém os checks de todos
 //! os workflows canônicos, na imagem hermética vinda do GHCR, com a
-//! guarda de `server_url`, sem segredos e sem nenhum passo de
-//! publicação ou deploy.
+//! guarda de `server_url` — e, desde o #124, a esteira de publicação
+//! do APK pelo molde do Lauda (build do APK + pacote genérico +
+//! notify OIDC + bump depois da publicação), porque o Actions da
+//! Gambi está desligado e o CD dos workflows canônicos não roda. A
+//! cláusula da onda 2 ("publicação exclusiva de casa") foi revogada
+//! por aquela decisão nos repos mandu e cafofo.
 
 use std::fs;
 use std::path::PathBuf;
@@ -64,12 +69,16 @@ fn canonicos_usam_imagem_hermetica_do_ghcr() {
 #[test]
 fn espelho_tem_guarda_de_server_url_em_todos_os_jobs() {
     let espelho = espelho();
-    // Cinco jobs: o principal e os quatro por crate.
+    // Oito jobs com a guarda: os cinco de check (o principal e os
+    // quatro por crate) e os três da esteira de publicação que rodam
+    // git/cccp em contêiner (build-apk, publish, version-bump). O
+    // notify não tem checkout nem contêiner e segue o molde do
+    // Lauda, sem a guarda.
     assert_eq!(
         espelho
             .matches("if: github.server_url == 'https://github.com'")
             .count(),
-        5,
+        8,
         "cada job do espelho precisa da guarda contra o fallback da Forgejo"
     );
 }
@@ -81,7 +90,7 @@ fn espelho_registra_safe_directory_pro_git_do_conteiner() {
         espelho
             .matches("git config --global --add safe.directory \"$GITHUB_WORKSPACE\"")
             .count(),
-        5,
+        8,
         "cada job em contêiner precisa registrar o safe.directory após o checkout"
     );
 }
@@ -113,25 +122,80 @@ fn espelho_contem_so_os_checks_dos_canonicos() {
 
 #[test]
 fn espelho_nao_publica_nem_usa_segredos() {
+    // O nome do teste é histórico (onda 2): o contrato novo (#124) é
+    // o do molde do Lauda — o espelho publica o pacote do APK e
+    // notifica o Gossnab, mas os CDs legados (deploy-banca/
+    // deploy-site dos canônicos, wrangler) e o token de Cloudflare
+    // seguem fora do espelho, e o segredo de webhook aposentado
+    // pelo OIDC não entra.
     let espelho = espelho();
     for proibido in [
         "deploy-banca",
         "deploy-site",
         "wrangler deploy",
-        "secrets.",
-        "GAMBI_2LP_IN_TOKEN",
         "CLOUDFLARE_API_TOKEN",
+        "GOSSNAB_GITHUB_WEBHOOK_SECRET",
     ] {
         assert!(
             !espelho.contains(proibido),
-            "espelho não pode conter passo de publicação/CD nem segredo: {proibido}"
+            "espelho não pode conter CD legado nem segredo aposentado: {proibido}"
         );
     }
-    // O CD continua existindo só no workflow canônico.
+    // Os arquivos canônicos seguem existindo com os jobs deles; é o
+    // Actions da Gambi desligado que os impede de rodar (registro no
+    // doc), não este espelho.
     let principal = canonico(".forgejo/workflows/ci.yml");
     assert!(
         principal.contains("deploy-banca") && principal.contains("deploy-site"),
-        "publish/CD continua no workflow canônico"
+        "os jobs de CD continuam registrados no workflow canônico"
+    );
+}
+
+#[test]
+fn espelho_tem_a_esteira_de_publicacao_do_apk() {
+    // Ticket #124 (decisão da dona de 2026-12-25, molde do Lauda):
+    // build do APK pelo script canônico do crate, pacote genérico
+    // na forja, notify OIDC e bump depois da publicação — a ordem
+    // publish -> bump é a trava da versão fantasma (gossnab#135).
+    let espelho = espelho();
+    for job in ["build-apk:", "publish:", "notify:", "version-bump:"] {
+        assert!(espelho.contains(job), "espelho deve declarar o job {job}");
+    }
+    assert!(
+        espelho.contains("crates/mandu-mobile/scripts/package-apk.sh"),
+        "build-apk usa o empacotador canônico do crate (mandu#105)"
+    );
+    assert!(
+        espelho.contains("crates/mandu-mobile/scripts/check-apk-version.sh"),
+        "build-apk confere a versão canônica do APK antes de publicar (gost#87)"
+    );
+    assert!(
+        espelho.contains("cccp package upload"),
+        "publish sobe o APK pro pacote genérico da forja via cccp"
+    );
+    assert!(
+        espelho.contains("needs: [build-apk]") && espelho.contains("needs: [publish]"),
+        "a cadeia é build-apk -> publish -> notify/version-bump"
+    );
+    assert!(
+        espelho.contains("webhooks/github") && espelho.contains("id-token: write"),
+        "notify é o ci_ready OIDC do molde (sem segredo compartilhado)"
+    );
+    // O gatilho de push cobre qualquer branch: é o que dá run pro
+    // head da branch curta de bump, cujo veredito o próprio job lê.
+    assert!(
+        espelho.contains("branches:\n      - '**'"),
+        "push em qualquer branch dispara os checks (veredito do bump)"
+    );
+}
+
+#[test]
+fn delivery_toml_declara_a_frente_mobile_do_mandu() {
+    let delivery = fs::read_to_string(raiz().join(".gost/delivery.toml"))
+        .expect(".gost/delivery.toml deve existir (ticket #124)");
+    assert!(
+        delivery.contains("in.twolp.mandu") && delivery.contains("pratilera"),
+        "delivery.toml declara a frente mobile pra Pratilera com o app_id canônico"
     );
 }
 
